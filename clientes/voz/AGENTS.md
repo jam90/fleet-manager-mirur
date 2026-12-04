@@ -114,6 +114,74 @@ distintos y el FM hace **las dos** (pueden ser dos cajas de verdad: el FM no com
 Si se quiere evitar el doble encargo por voz, es cosa de la pasarela, p. ej. preguntar «¿otra
 vez?» si llega la misma misión en pocos segundos.
 
+## Pedidos de varias piezas al almacén (pendiente, a cargo del compañero; 2026-12-04)
+
+Lo siguiente del proyecto: «tráeme a la mesa dos diferenciales y tres tornillos». Un robot con
+brazo recorre el almacén, coge cada pieza y la lleva a la mesa. El formato de pedido que propone
+la pasarela se queda **tal cual**, con un único cambio en el `actionType`:
+
+```json
+{
+  "actionType": "pedido",
+  "orderId": "mm-a1b2c3d4",
+  "params": {
+    "objetos": {
+      "objeto_1": {"tipo": "diferencial", "cantidad": 2},
+      "objeto_2": {"tipo": "tornillo",    "cantidad": 3}
+    },
+    "lugar": "mesa"
+  }
+}
+```
+
+**Por qué no puede ir al FM como hoy.** La pasarela no traduce a VDA 5050: manda el JSON a
+`POST /api/fleet/order` y es el FM quien lo convierte en una order con **un solo nodo**, cada
+`params` como un `actionParameter`. Al FM le llegaría una `coger` con un parámetro `objetos` que
+la mission del robot no tiene. El FM lo ignoraría y el robot haría un `coger` sin piezas. El FM no
+sabe qué es una pieza ni dónde está, y no debe saberlo: quien use el FM sin brazo no tiene por qué
+cargar con eso.
+
+**Entre la pasarela y el FM va un proceso nuevo, el módulo almacén** (`clientes/almacen/`, aún sin
+construir, lo hace el profesor). Tiene el catálogo de piezas, ubicaciones y destinos, convierte el
+pedido en una order VDA 5050 con una parada por pieza más la entrega, la manda al FM y sigue cómo va.
+
+Lo que se pide a la pasarela:
+
+1. **Mandar los pedidos con piezas al módulo almacén**, no al FM: `POST {ALMACEN_URL}/pedidos` con
+   el JSON de arriba. Hace falta un ajuste nuevo, `ALMACEN_URL`, en `.env` y `.env.example`. Las
+   órdenes sin piezas («deja la caja», «para») siguen yendo al FM como hasta ahora.
+2. **`actionType: "pedido"`**, no `coger`. Es lo que quiere la persona, y así no se confunde con la
+   action `coger` del FM, que es otra cosa (una sola parada del robot). Por ahora el módulo solo
+   acepta `pedido`; otro valor se rechaza con motivo.
+3. **`orderId` una vez por pedido** (al confirmarlo) y el **mismo** en los reintentos, igual que en
+   el apartado de arriba. El módulo lo usa como id del pedido: dos `POST` con el mismo `orderId` son
+   un solo pedido.
+4. **`lugar` y `tipo` con los nombres del almacén.** Tienen que ser un destino y una pieza del
+   catálogo, o uno de sus sinónimos. El módulo publicará `GET {ALMACEN_URL}/catalogo` con los
+   nombres y sinónimos de piezas y destinos. El diccionario de la pasarela (`vocab.json`, hoy
+   inventado) debería salir de ahí, para no mantener dos listas. Si hay varias mesas, la voz tiene
+   que distinguirlas («mesa 2»): `"lugar": "mesa"` a secas no basta.
+5. **Leer la respuesta y decírsela a la persona.** El módulo contesta al momento:
+   - si lo acepta: `pedidoId` (= el `orderId`);
+   - si no: el motivo **por línea**, con la clave `objeto_N` («objeto_2: no conozco "tornilo"»), o
+     del pedido entero (destino desconocido, cantidad no válida, piezas que necesitan garras
+     distintas: por ahora el robot lleva una sola garra por pedido).
+6. **Estado y parada del pedido, al módulo:** `GET {ALMACEN_URL}/pedidos/{id}` (en cola, en marcha y
+   por qué parada va, esperando descarga, entregado, fallado y dónde) y
+   `POST {ALMACEN_URL}/pedidos/{id}/cancelar`. «Tonto, para» sobre un pedido va al módulo, no al FM.
+7. **«Listo».** En la mesa, el robot espera a que la persona descargue y confirme
+   (`POST {ALMACEN_URL}/pedidos/{id}/listo`); pasado un tiempo (propuesta: 3 min) se da por hecho.
+   Opcional para la pasarela: un «tonto, listo» por voz.
+
+Cantidades: entero ≥ 1. Si dos líneas piden el mismo `tipo`, el módulo las suma. El orden de las
+líneas da igual: el robot sigue la ruta del almacén.
+
+Detalle de forma, no obligatorio: `objetos` como lista (`[{"tipo": …, "cantidad": …}, …]`) sería
+más natural que un diccionario con claves numeradas. El módulo admite las dos formas.
+
+Hasta que exista el módulo, los nombres de las rutas y campos de respuesta son **propuesta**. Si
+algo no le encaja a la pasarela, se cambia ahora, antes de construir el módulo.
+
 ## Problemas encontrados hasta ahora
 
 - **El micro del navegador necesita un contexto seguro**: abrir `http://localhost:8000` desde Windows, no la IP de WSL.
