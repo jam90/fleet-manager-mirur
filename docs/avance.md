@@ -4614,9 +4614,25 @@ real), con `entregar` en `config/fleet-sim.yaml`.
        Configuración, el campo «Esperar «Listo» al terminar», y el paso de
        la Guía que da de alta un tipo de tarea lo explica.
 
-Falta: probarlo con mir-1. El plan pedía una order de dos `coger` y un
-`entregar` en mir-2, pero `cogerv2` solo está en mir-1. Hace falta un tipo
-de tarea con `confirm` en `fleet.yaml` de `mirur-instalacion`.
+**Probado con mir-1 el mismo día.** La mission `entregar` la hizo el
+usuario (`imperialfleet-mission000-01-0001-017`). Lleva un *Move* a
+`target_pos` y un sonido de 1 s al llegar, sin esperas ni registros, porque
+la espera la lleva el FM. En `fleet.yaml` tiene `confirm: {timeout_s: 60}`,
+solo en mir-1. Con el FM reiniciado (el de antes no tenía la 2b) se mandó
+`cogerv2 Paletizado → cogerv2 Deshecho → entregar Montaje` (`prueba-2b-1`):
+- Los tres pasos se lanzaron en orden (entradas 1792–1794).
+- Al llegar a Montaje la mission quedó `Done` y `entregar` siguió `RUNNING`,
+  con `CONFIRM_PENDING` y el robot ocupado.
+- El usuario pulsó «✔ Listo» en Operación a los ~8 s: `FINISHED`,
+  «confirmada (ui-…)», y la tarea `FINISHED`.
+- Solo entonces empezó a contar la vuelta a la espera.
+
+- Plazo: `entregar Montaje` sola (`prueba-2b-2`), sin pulsar nada. Llegó a
+  las 11:47:53 y a las 11:48:53 (60 s justos) pasó a `FINISHED`, «sin
+  confirmación en 1 min: se da por hecha». Después, la vuelta a la espera.
+
+Tras las pruebas, el usuario dejó `entregar` con `timeout_s: 180`, lo que
+propone el plan (duda 4).
 
 ## 2026-12-09 — El diseño del almacén, al repo
 
@@ -4714,10 +4730,12 @@ las del FM son placeholders y no hay tiempos que medir.
     robot en Error hasta `clearErrors`); positions de parámetro solo del mapa
     activo (221, probada); orders con varios nodos (218, fase 2a), probada
     con mir-1 (tres `cogerv2` y `ir_a_espera`; y un paso que falla corta la
-    order); y la 2b (action con confirmación, decisión 223), con tests y el
-    FM simulado, sin probar con robot. Siguiente: probar la 2b con mir-1
-    (un tipo de tarea con `confirm` en `mirur-instalacion`). mir-2 vuelve a
-    estar en `suberri_mirur`. Sin commitear en `mirur-instalacion`: el borrador
+    order); y la 2b (action con confirmación, decisión 223), probada con
+    mir-1 y la mission `entregar` (`-017`, `confirm` 180 s): con «Listo» y
+    dejando vencer el plazo. El diseño del almacén, en `clientes/almacen/`
+    (224). Siguiente: el módulo almacén (fase 3). mir-2 vuelve a estar en
+    `suberri_mirur`. En `mirur-instalacion`, commiteados `entregar` y su
+    mission; sigue sin commitear el borrador `prueba-pregunta` (`-013`). Sin commitear en `mirur-instalacion`: el borrador
     `prueba-pregunta` (`-013`), como antes.
 - **Estado al cerrar (2026-11-25):** commiteado y subido en los dos repos
     hasta `7bd57a2` (FM); sin commitear, solo esta nota de cierre y el
@@ -4802,8 +4820,8 @@ las del FM son placeholders y no hay tiempos que medir.
     `clientes/almacen/docs/plan.md`). Hecho el 2026-12-09: `cogerv2` en mir-1
     con el brazo simulado (fase 1 sin UR), decimales en los registros del
     MiR (fase 0, lado MiR) y orders con varios nodos (fase 2a, probada
-    con mir-1) y la action con confirmación (fase 2b, decisión 223, sin
-    probar con robot). Falta: probar la 2b con mir-1, el módulo
+    con mir-1) y la action con confirmación (fase 2b, decisión 223, probada
+    con mir-1). Falta: el módulo
     `clientes/almacen/` (fase 3), el programa del UR y su lado de los
     registros.
     Por pensar: la integración visual de la web del FM con el módulo (cómo
