@@ -1,7 +1,9 @@
 # Plan: recogida de pedidos con AMR + brazo (módulo almacén)
 
 Estado (2026-12-09): **plan revisado; hechas en el FM las fases 2a y 2b**
-(orders de varios nodos y action con confirmación), el módulo sin empezar.
+(orders de varios nodos y action con confirmación); del módulo (fase 3),
+datos, traducción, seguimiento por MQTT y script (decisiones 227–228 del
+FM); faltan la API HTTP y la página.
 Esquema de cómo encaja cada pieza: [`encaje.png`](encaje.png) (y su
 `encaje.html`).
 
@@ -332,7 +334,7 @@ confirmación por OK y por plazo. Después, con mir-2, una order de dos
 
 **Alcance para empezar (2026-12-09, decisión 225 del FM):** sin datos
 reales, con una lista de prueba de piezas inventadas en positions que
-existen (`Paletizado`, `Deshecho`, `Montaje`…); el brazo, simulado con
+existen (`Almacen_1` a `Almacen_4`, en `suberri_mirur`, decisión 226); el brazo, simulado con
 `prueba_estado`; la voz se conecta después, cuando esté la API (avisa el
 usuario al compañero). El «Listo» y una interfaz unificada de las tres
 partes (voz, almacén y FM) se piensan al final; por ahora, la página del
@@ -361,6 +363,12 @@ hacen los scripts.
   si se reinicia.
 - Si la order falla a mitad: el pedido queda «fallado en la parada X». La v1
   **no reemite** el resto; lo decide la persona.
+
+**Hecho (2026-12-09, decisión 227 del FM):** datos (`almacen/datos.py`,
+con el bloque `order:` que nombra las actions del FM) y traducción
+(`almacen/pedido.py`), con tests. Y seguimiento por MQTT (`order_response` y `state`), cancelar,
+«Listo», pedidos guardados en JSON y `enviar_pedido.py` (decisión 228),
+probados contra el FM con la flota simulada. Falta: API HTTP y página.
 
 **Prueba:** tests sin red; después contra el FM con la flota simulada y con el
 OMRON digital. No necesita robot real.

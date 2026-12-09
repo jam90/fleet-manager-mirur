@@ -1,0 +1,88 @@
+# Datos de ejemplo del módulo almacén (plan §3.2), INVENTADOS: la lista de
+# prueba de la decisión 225 del FM. Los reales van en el repo privado de la
+# instalación (`mirur-instalacion/almacen/`) y se señalan con ALMACEN_DATOS.
+#
+# Las paradas son positions que existen en el mapa `suberri_mirur` de los dos
+# MiR (Almacen_1 a Almacen_4, decisión 226; Montaje). Las poses del brazo son
+# de mentira: mientras el brazo sea simulado (`prueba_estado`), la mission
+# solo las copia a los registros 130–135.
+
+# Cómo se llaman en el fleet.yaml del FM las actions que usa el módulo.
+order:
+  brazo: ur                  # qué datos de brazo se usan (`brazo.ur`, `cogidas.*.ur`)
+  coger: cogerv2             # una parada: va, escribe registros y espera al brazo
+  entregar: entregar         # la entrega: va a la mesa y espera el «Listo» (confirm)
+  parada_input: target_pos   # el parámetro con el nombre de la position
+  # herramienta_input: garra # si la action de coger pidiera herramienta (tool_input)
+  fijos:
+    prueba_estado: 2         # SOLO PRUEBAS: el brazo simulado contesta «hecho» (3 = error)
+
+piezas:
+  contactor:
+    sinonimos: [contactores]
+    ubicacion: A1-balda1
+    cogida: pinza_caja
+    herramienta: 2f140
+    max_por_pedido: 6
+  diferencial:
+    sinonimos: [diferenciales]
+    ubicacion: A2-balda1
+    cogida: pinza_caja
+    herramienta: 2f140
+    max_por_pedido: 4
+  tornillo M8:
+    sinonimos: [tornillo, tornillos, tornillos M8]
+    ubicacion: A3-cajon1
+    cogida: pinza_suelta
+    herramienta: 2f140
+    max_por_pedido: 20
+  cable 0,5 mm:
+    sinonimos: [cable, cables, cable fino]
+    ubicacion: A4-rampa
+    cogida: pinza_suelta
+    herramienta: 2f140
+    max_por_pedido: 10
+  borne:
+    sinonimos: [bornes, borna, bornas]
+    ubicacion: A4-cajon2     # misma parada que el cable: un solo nodo, dos cogidas
+    cogida: pinza_suelta
+    herramienta: 2f140
+    max_por_pedido: 10
+
+# Dónde está cada cosa. `orden_ruta` da el orden de las paradas (A8).
+ubicaciones:
+  A1-balda1:
+    parada: Almacen_1
+    orden_ruta: 10
+    brazo:
+      ur: { pose: [0.400, -0.150, 0.300, 0.0, 3.1416, 0.0] }
+  A2-balda1:
+    parada: Almacen_2
+    orden_ruta: 20
+    brazo:
+      ur: { pose: [0.400, 0.000, 0.300, 0.0, 3.1416, 0.0] }
+  A3-cajon1:
+    parada: Almacen_3
+    orden_ruta: 30
+    brazo:
+      ur: { pose: [0.350, 0.150, 0.200, 0.0, 3.1416, 0.0] }
+  A4-rampa:
+    parada: Almacen_4
+    orden_ruta: 40
+    brazo:
+      ur: { pose: [0.420, -0.100, 0.250, 0.0, 3.1416, 0.0] }
+  A4-cajon2:
+    parada: Almacen_4
+    orden_ruta: 41
+    brazo:
+      ur: { pose: [0.420, 0.100, 0.150, 0.0, 3.1416, 0.0] }
+
+destinos:
+  mesa montaje:
+    parada: Montaje
+    sinonimos: [mesa, montaje, mesa de montaje]
+
+# Tipo de cogida → subprograma del brazo (registro 1, M2D_Comando).
+cogidas:
+  pinza_caja:   { ur: { subprograma: 1 } }
+  pinza_suelta: { ur: { subprograma: 2 } }

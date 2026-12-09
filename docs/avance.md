@@ -4669,6 +4669,107 @@ almacén en `clientes/voz/AGENTS.md` enlaza al README. Las copias de
        ahora se trabaja la página del almacén y la web del FM. El
        `confirmAction` del FM (decisión 223) ya está y basta para probar.
 
+226. **Positions de prueba del almacén: `Almacen_1` a `Almacen_4`.** Las
+     creó el usuario el 2026-12-09 con mir-1 en `suberri_mirur`, desde
+     Crear y capturadas (`imperialfleet-position00-01-0001-028` a `-031`,
+     Robot position). La lista de prueba de la decisión 225 usa estas en
+     vez de `Paletizado`, `Deshecho` o `Montaje`. Motivo: son
+     sitios propios del almacén y así las pruebas no se mezclan con las
+     positions de otras tareas. `cogerv2` y `entregar` no tienen
+     «Posiciones admitidas», así que no hay que tocar la configuración.
+     Desplegadas en mir-2 el mismo día (Sincronización).
+
+227. **Módulo almacén, primer paso: datos y pedido → order, sin red**
+     (`clientes/almacen/almacen/`, plan fase 3). Puras y con tests, que
+     entran en el `pytest` del repo (`testpaths` en `pytest.ini`):
+     - **Los datos dicen cómo se llaman las actions del FM** (bloque
+       `order:` del YAML: `coger: cogerv2`, `entregar: entregar`, el
+       parámetro de la parada, el de herramienta si lo hay y unos
+       `fijos`). Motivo: el módulo no puede leer `fleet.yaml` y la mission
+       de cogida cambiará de nombre; con `fijos: {prueba_estado: 2}` se
+       prueba con el brazo simulado sin tocar el código. `cogerv2` no
+       tiene `tool_input`, así que la herramienta de cada pieza solo sirve
+       por ahora para rechazar garras mezcladas (A10).
+     - **Una parada, un nodo:** dos ubicaciones con la misma parada (dos
+       baldas en `Almacen_4`) son un nodo con una action por pieza; con
+       más de 8 se parte en nodos seguidos en la misma parada (límite de
+       §5.8). Más de 31 paradas se rechaza en el módulo, con un motivo en
+       términos de piezas.
+     - **La misma pieza dos veces se suma** en la primera línea y el
+       máximo por pedido mira la suma.
+     - `nodeId` = nombre de la parada; `actionId` = `<orderId>-<n>`. Sin
+       `orderId` en el pedido (script, página), el módulo pone
+       `ped-<hex>`.
+     - Datos de prueba en `clientes/almacen/datos-ejemplo.yaml`: cinco
+       piezas inventadas en `Almacen_1`–`_4` y la entrega en `Montaje`.
+
+228. **Módulo almacén: seguimiento por MQTT y `enviar_pedido.py`.**
+     - **El estado del pedido sale de lo que ve cualquier emisor:**
+       `order_response` (cola, asignada, rechazada, cancelada) y el `state`
+       del robot: su `actionStates[]`, uno por paso, y `CONFIRM_PENDING`/
+       `CONFIRM_IN` para «esperando a que descarguen». Un pedido terminado
+       no cambia más (el robot sigue publicando su última order).
+       Cancelado = el paso FAILED con «cancelada por cancelOrder».
+     - **`Almacen` no sabe de MQTT** (`servicio.py`): recibe un bus con
+       publicar, cancelar y confirmar; así se prueba con un bus falso y
+       servirá igual a la API HTTP. Como en el FM, paho solo encola y el
+       hilo que usa el módulo vacía la cola (`FmMqtt.atender`).
+     - Cancelar va por `fleet/instantActions` (vale en la cola y en el
+       robot); el «Listo», `confirmAction` con el `actionId` de la entrega
+       al robot, con el `manufacturer` aprendido de su `state`.
+     - **El `orderId` es la clave:** el mismo pedido otra vez devuelve el
+       que hay y no se publica. Pedidos en `data/almacen-pedidos.json`
+       (escritura atómica).
+     - El script hace de módulo él mismo hasta que esté el servicio HTTP.
+     - Probado el 2026-12-09 contra un FM con la flota simulada en un
+       broker aparte (18830): cola, paso a paso, «Listo», plazo vencido,
+       cancelar en el paso 2 y rechazo por línea. Salió un fallo propio:
+       en v3 el campo de `information[]` es `infoDescriptor` (no
+       `infoDescription`); los tests construyen ahora `information` con
+       la clase `Info` del FM.
+
+229. **Sincronización: missions con bloques anidados (fallo visto con
+     `cogerv2`, 2026-12-09).** Al desplegar `cogerv2` en mir-2 se creó la
+     mission con solo su primera action, y un pedido del almacén a mir-2
+     acabó en `HTTP 400 invalid_input_data` (el robot no se movió). Dos
+     fallos:
+     - **El MiR numera la `priority` dentro de cada bloque:** las actions
+       de dentro de un `loop` o un `if` vuelven a empezar (en `cogerv2`,
+       tres con 57). El catálogo guardaba de qué bloque cuelga cada action
+       por la priority de la contenedora (decisión 78) y ordenaba por
+       priority; con repetidas, la segunda action colgaba de una que aún
+       no existía. Ahora la lista va en **orden de árbol** (cada
+       contenedora antes que las suyas) y el anidamiento es
+       `scope: {index, parameter}`, la posición de la contenedora en la
+       lista (`sync.tree_actions`, que usan Capturar, Comprobar, la
+       verificación tras desplegar y `scripts/catalog_capture.py`). Los
+       ficheros con el formato antiguo se convierten al leerlos si no son
+       ambiguos (todos menos `cogerv2`); uno ambiguo se carga con
+       `_actions_error` y no se despliega (ni se borra la del robot con
+       «Sustituir»): hay que volver a capturarlo.
+     - **Un error inesperado cortaba el despliegue sin decirlo:** `apply`
+       solo recogía errores de red y `RuntimeError`; el `KeyError` salía
+       del hilo y la web no marcaba la operación con error. Ahora
+       cualquier excepción deja la operación en «error» con su motivo y
+       se siguen las demás.
+     Al volver a capturarla salió otro fallo del mismo cambio: la marca
+     `_actions_error`, calculada al leer, se copiaba con el documento
+     anterior y se guardaba en disco, así que la captura nueva (ya bien)
+     seguía sin desplegarse. Ahora `Catalog.load` la quita siempre antes de
+     recalcularla y `create.write_doc` no la escribe (`LOAD_ONLY`).
+     `cogerv2` recapturada de mir-1 y desplegada en mir-2 con «Sustituir»
+     el mismo día: 28 acciones, igual al catálogo en los dos robots.
+
+230. **Primer pedido del almacén con un robot real (2026-12-09).**
+     `enviar_pedido.py mesa contactor=1 cable=1 borne=1 --robot mir-2`, con
+     el brazo simulado (`prueba_estado: 2`) y el Dobot parado: Almacen_1,
+     Almacen_4 (dos cogidas en el mismo nodo), Montaje, «Listo» desde el
+     script y `ENTREGADO`, en 1 min 40 s. `--robot` (nuevo) publica la
+     order en el topic del robot en vez de `fleet/order`, para probar en
+     uno concreto: mir-1 tenía más batería y el asignador lo habría
+     elegido. Sin `order_response`: un rechazo solo se ve en el `state` y
+     el log del FM.
+
 ## Pendiente (a 2026-10-29)
 
 Lista única de lo abierto. **Los números (`#21`) son identificadores, no orden:** se
@@ -4847,6 +4948,15 @@ las del FM son placeholders y no hay tiempos que medir.
     Por pensar: la integración visual de la web del FM con el módulo (cómo
     sabe quien usa el FM que un pedido compuesto se hace desde el almacén)
     y pedir sin voz, desde una página del propio módulo.
+- **#47** **Nombres de los registros PLC, comunes a la flota** (2026-12-09,
+    pedido por el usuario). Hacer algo en el FM para unificar y cambiar
+    los nombres de los PLC registers de los MiR, guardados en
+    `mirur-instalacion` como el resto del catálogo: hoy cada robot tiene
+    los suyos, puestos a mano en su web, y las missions (`cogerv2`:
+    registros 1, 6, 22, 130–135) dependen de que el número signifique lo
+    mismo en todos. Sin diseñar: qué se guarda (número → nombre, y quizá
+    para qué es), cómo se lee y se escribe en cada robot y en qué pestaña
+    (¿Catálogo y Sincronización, como un recurso más?).
 - **#43** **Driver OMRON (ARCL)** (2026-11-20, `docs/plan-omron.md`,
     decisiones 197–207). Hechos el OMRON digital y el driver, probado
     con el LD real desde un FM de prueba (template con parámetros desde

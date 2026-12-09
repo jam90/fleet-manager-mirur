@@ -96,9 +96,12 @@
   `confirmAction`, botón «✔ Listo» en Operación; fase 2b, decisión 223,
   probada con mir-1 y la mission `entregar`). Diseño y futuro código del
   módulo en `clientes/almacen/` (datos reales en `mirur-instalacion/almacen/`,
-  decisión 224). **Siguiente: fase 3, el módulo almacén**, con el alcance
-  de la decisión 225 (lista de prueba, `prueba_estado`, sin voz ni «Listo»
-  unificado todavía).
+  decisión 224). **Fase 3, el módulo almacén**, con el alcance
+  de la decisión 225 (lista de prueba en `Almacen_1`–`_4`, decisión 226,
+  `prueba_estado`, sin voz ni «Listo» unificado todavía): hechos los datos,
+  la traducción de pedido a order, el seguimiento por MQTT y
+  `clientes/almacen/enviar_pedido.py` (decisiones 227–228); siguen la API
+  HTTP y la página.
 - **Vuelta a la espera** (`fm/idle.py`, decisión 136): `idle_return` en
   `fleet.yaml` (flota y por robot) y en el Configurador; tras `after_s` s
   parado, el FM lanza esa action del catálogo una vez; no ocupa al robot
