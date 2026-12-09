@@ -32,7 +32,7 @@
 - Cuando haya que probar contra hardware, **pregunta al usuario** antes de
   lanzar cualquier mission: los robots se mueven físicamente.
 
-### Estado y entorno (actualizado 2026-10-13)
+### Estado y entorno (actualizado 2026-10-13; resumen de lo último al final de `docs/avance.md`, «Estado al cerrar»)
 
 - **Estado del proyecto:** brief H0–H6 completo + factsheet + drivers por
   marca + interfaz web. Todo probado con los dos MiR250. Lo abierto está al
@@ -69,7 +69,10 @@
   **Herramientas** (`fm/tools.py`, decisión 184): `tools:` y `tool_changer` en `fleet.yaml`,
   la montada la lee el driver (MiR: registro PLC); el asignador elige quien la lleva o puede ponérsela.
   Se editan en Configuración → Herramientas (decisión 195). Soporte de cambio compartido en una mesa:
-  `count` por herramienta y, sin unidad libre, la order espera (decisión 196). Pestaña **Robots**
+  `count` por herramienta y, sin unidad libre, la order espera (decisión 196). Una order puede
+  valer con varias (`garra=dh,vgc10`, decisión 211) y cada tipo de tarea puede decir con cuáles
+  se hace (`actions.<tipo>.tools`, decisión 212); la mission recibe siempre el código de una.
+  La mission necesita una variable para la herramienta (Guía). Pestaña **Robots**
   (decisiones 110–112, 2026-10-23): lo propio de cada marca llega en
   `state.information[]` con los `I_*` de `fm/vda5050/state.py`; los robots
   siguen siendo `mir-1`/`mir-2` y la UI enseña su nombre (Dejavu, Toretto). Lo abierto, ordenado, al final de
@@ -84,6 +87,8 @@
   contesta como el real, README con lo visto y lo supuesto). Telemetría
   por la API MQTT del robot (8883, `fm/adapters/omron/mqtt.py`) si hay
   `OMRON_MQTT_PASSWORD`; las órdenes, siempre por ARCL (decisión 207).
+  Tras reiniciar el FM retoma los trabajos de la cola (no las macros, sin
+  id; decisión 214); el digital simula `gotoPoint` y `MacroTask` (215).
 - **Vuelta a la espera** (`fm/idle.py`, decisión 136): `idle_return` en
   `fleet.yaml` (flota y por robot) y en el Configurador; tras `after_s` s
   parado, el FM lanza esa action del catálogo una vez; no ocupa al robot

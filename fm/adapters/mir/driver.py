@@ -65,6 +65,7 @@ class MirDriver:
         self.missions: dict[str, str] = {}              # nombre o GUID → GUID
         self.mission_names: dict[str, str] = {}         # GUID → nombre (para logs y UI)
         self.positions: dict[str, str] = {}             # nombre → GUID
+        self.position_maps: dict[str, str | None] = {}  # GUID position → su mapa
         self.mission_inputs: dict[str, set[str]] = {}   # GUID mission → input_names
         self.mission_maps: dict[str, set[str]] = {}     # GUID mission → mapas de sus positions fijas
         self.map_names: dict[str, str] = {}             # GUID mapa → nombre (para los mensajes)
@@ -110,6 +111,7 @@ class MirDriver:
             rows = self.client.positions_get()
             self.positions = self.client.index_positions_by_name(st.map_id, rows)
             position_maps = {p["guid"]: position_map_id(p) for p in rows}
+            self.position_maps = position_maps
             self.map_names = {m["guid"]: m.get("name", "") for m in self.client.maps_get()}
             wanted = {a.mission for a in self.cfg.actions.values()}
             if self.cfg.charge_mission:
@@ -245,6 +247,7 @@ class MirDriver:
         req = from_vda_order(action, self.cfg, self.missions, self.positions,
                              self.mission_inputs, self.cfg.positions_allowlist)
         self._check_map(req)
+        self._check_positions(action, req)
         return Job(action, f"misión '{req.mission_name}'", req)
 
     def _check_map(self, req: MissionRequest) -> None:
@@ -260,6 +263,24 @@ class MirDriver:
                             f"la misión '{self.mission_names.get(req.mission_guid) or req.mission_name}' va a "
                             f"posiciones fijas del mapa {names} y el robot "
                             f"está en «{self.map_names.get(active, active)}»")
+
+    def _check_positions(self, action, req: MissionRequest) -> None:
+        """Una position que se pasa como parámetro tiene que ser del mapa
+        activo: si no, el MiR da error al llegar al *Move*. Se rechaza antes
+        de postear, y el asignador prueba el siguiente robot (decisión 89)."""
+        active = self.last_status.map_id if self.last_status else None
+        acfg = self.cfg.actions.get(action.actionType)
+        if not active or acfg is None:
+            return
+        given = action.params()
+        values = {p["id"]: p["value"] for p in req.parameters or []}
+        for key in acfg.position_inputs:
+            pmap = self.position_maps.get(values.get(key))
+            if pmap and pmap != active:
+                raise OrderRejected(E_NO_ROUTE_TO_TARGET,
+                                    f"la posición '{given.get(key)}' es del mapa "
+                                    f"«{self.map_names.get(pmap, pmap)}» y el robot está en "
+                                    f"«{self.map_names.get(active, active)}»")
 
     def execute(self, job: Job, priority: int = 0) -> str:
         req: MissionRequest = job.payload
@@ -343,10 +364,14 @@ class MirDriver:
         return MIR250_SPEC
 
     def _position_choices(self, a) -> list[str] | None:
-        """Positions que se ofrecen en la UI para una action: las del robot
-        (si ya hay índices) filtradas por la allowlist del robot y la de la
-        action. Sin índices, la allowlist de la action tal cual (es config)."""
-        names = set(self.positions) if self.positions else None
+        """Positions que se ofrecen en la UI para una action: las del mapa
+        activo del robot (si ya hay índices; a otro mapa no puede ir)
+        filtradas por la allowlist del robot y la de la action. Sin índices,
+        la allowlist de la action tal cual (es config)."""
+        active = self.last_status.map_id if self.last_status else None
+        names = ({n for n, g in self.positions.items()
+                  if not active or self.position_maps.get(g) in (None, active)}
+                 if self.positions else None)
         for allow in (self.cfg.positions_allowlist, a.positions_allowlist):
             if allow is not None:
                 names = set(allow) if names is None else names & allow

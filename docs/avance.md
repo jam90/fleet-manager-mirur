@@ -4426,6 +4426,74 @@ las mejoras (jerga como `AUTOMATIC`/`RUNNING` y «cancelOrder», confirmar
      mensajes sin MiR, el formulario, la confirmación de batería y el error
      de guardar. Sin errores en la consola.
 
+## 2026-12-04 — Recogida de pedidos con brazo: diseño y plan (sin código)
+
+El siguiente paso del proyecto: una persona pide por voz varias piezas para
+una mesa y un AMR con brazo las recoge por el almacén. Se pensó antes de
+construir nada. Plan completo, contratos y fases:
+`../docs/plan-almacen.md` (fuera de este repo, porque abarca también la web
+del MiR, el UR y la voz); esquema en `../docs/encaje-modulo-almacen.png`.
+
+217. **El almacén es un módulo aparte, cliente del FM.** Piezas,
+     ubicaciones, destinos y datos del brazo no entran en el core ni en
+     `mirur-instalacion`: los lleva un proceso propio (`clientes/almacen/`)
+     que traduce el pedido a una `fleet/order`. Motivo: quien use el FM sin
+     brazo no debe cargar con ello, y los datos no son de una marca (valen
+     para el OMRON digital).
+218. **Lo único que gana el core: orders con varios nodos**, ejecutados en
+     orden en el mismo robot, que queda ocupado hasta el último. Es VDA 5050
+     estándar y da la reserva del robot durante el pedido. Cambia el límite
+     de «una action por order» (decisiones 10–11, brief §5.4). Por hacer
+     (#46).
+219. **Una mission genérica `coger` por parada**, que escribe en registros
+     PLC el subprograma, la cantidad y la pose, y por último START; el UR
+     tiene un programa con subprogramas y contesta con ESTADO. El FM no
+     escribe registros: pasa los valores como parámetros de la mission.
+220. **Action con confirmación, genérica** (por hacer, #46). El usuario
+     quiere que en la entrega el robot no se vaya hasta que la persona pulse
+     «Listo», y que pasado un tiempo se dé por hecho. Se hará en el core,
+     no en el almacén: una action del catálogo declara
+     `confirm: {timeout_s}`; al acabar su mission sigue `RUNNING` y el robot
+     ocupado hasta una instantAction propia `confirmAction` o el plazo, que
+     lleva el FM y se guarda en el SQLite de la cola. Motivo: cualquier
+     interfaz puede dar el OK (la del almacén, la web del FM, la voz), sirve
+     sin brazo («una persona carga o descarga») y el robot no queda retenido
+     si el módulo se cae. Descartado que la mission espere un registro PLC:
+     nadie fuera del robot los escribe.
+
+Revisado el plan contra el código el mismo día. Lo que cambió en él:
+
+- El ejemplo de order llevaba dos nodos sin edges; `parse_order` exige
+  `n - 1`. El módulo los manda.
+- La fase del FM era mayor de lo escrito: `busy`, la carga, la vuelta a la
+  espera, el mantenimiento y la reserva de herramienta dependen de «hay una
+  mission viva» y saltarían entre dos nodos; `Task.tag` identifica la order
+  y no la action; el driver sim no tiene `find_job`/`adopt_job`. Queda
+  partida en 2a (varios nodos) y 2b (confirmación).
+- Registros PLC: un solo escritor por registro y arranque de la mission que
+  limpia lo que dejó una cancelada.
+- La v1 va con una sola garra; la multigarra es la fase siguiente.
+
+## 2026-12-09 — `cogerv2` y posiciones del mapa activo
+
+Mission `cogerv2` hecha por el usuario en mir-1 y capturada
+(`imperialfleet-mission000-01-0001-016`); tipo de tarea `cogerv2` en
+`fleet.yaml`, solo en mir-1. Registros PLC fijados por el usuario (los que
+el sistema MiR-UR ya reservaba): 1 subprograma, 22 cantidad, 130–135 pose,
+11 START, 6 ESTADO y 23 unidades cogidas (`../docs/plan-almacen.md` §3.4).
+De momento con *Move* en vez de *Docking* y el brazo simulado: la variable
+`prueba_estado` escribe el registro 6 (2 bien, 3 error, 1 agota los 2 min
+del bucle); se quita cuando haya programa del UR.
+
+221. **Una position pasada como parámetro tiene que ser del mapa activo
+     del robot.** Si no, el driver MiR rechaza la tarea con
+     `NO_ROUTE_TO_TARGET` antes de postear (la flota prueba otro robot,
+     como con las missions de positions fijas, decisión 131), y «Nueva
+     tarea» solo ofrece las del mapa activo. Motivo: el MiR da error al
+     llegar al *Move* si la position es de otro mapa, aunque sea del mismo
+     site. Para acotar más, `positions_allowlist` (robot y tipo de tarea),
+     que ya existía.
+
 ## Pendiente (a 2026-10-29)
 
 Lista única de lo abierto. **Los números (`#21`) son identificadores, no orden:** se
@@ -4456,7 +4524,9 @@ decisión 179).
 
 **En curso / siguiente** (revisado el 2026-11-19, decisión 194: primero los
 puntos 3 y 4 con los MiR, que se encienden el 2026-11-20; después el 1, con
-misiones ficticias en mir-2; luego 1b y 2)
+misiones ficticias en mir-2; luego 1b y 2). **A 2026-11-25, 0–4 hechos y
+probados con los MiR**; lo siguiente, a elegir entre lo de abajo (#45, #39,
+#38, #44…) o lo que dependa de terceros (#1, #2, #28, #43 con el LD).
 
 0. ~~Corregir lo de la revisión de interfaz y aplicar 185–191~~ (hecho el
    2026-11-07, con cuatro pasadas del revisor; commit `7b89f86`).
@@ -4469,17 +4539,20 @@ misiones ficticias en mir-2; luego 1b y 2)
    coincide con el 5, *Load mission* de la de cambio. **Hecho el
    2026-11-25** (probado con mir-2, ver ese día).
 1b. ~~**Misiones que valen con más de una herramienta**~~ (hecho el
-   2026-11-25, decisión 211; falta probarlo con mir-2). (El usuario,
+   2026-11-25, decisiones 211 y 212, probado con mir-2). (El usuario,
    2026-11-07): p. ej. coger una pieza con la `dh` o con la `vgc10`. Hoy una
    order pide una herramienta concreta; habría que poder pedir una lista
    («cualquiera de estas») y que el asignador prefiera la que ya lleva.
    Sin decidir el formato.
 2. ~~**Herramientas en Configuración**~~ (hecho el 2026-11-19, decisión
-   195; falta verlo con el FM real).
-3. **Probar con los MiR la interfaz nueva de administración** (decisiones
+   195; visto con el FM real el 2026-11-25).
+3. ~~**Probar con los MiR la interfaz nueva de administración**~~ (hecho el
+   2026-11-24, decisiones 208–209) (decisiones
    182–183): ficha del Catálogo, «Quitar…», traer al catálogo y desplegar a
    los dos robots a la vez. Y el arreglo de «Traer al catálogo» (180).
-4. **Probar con los MiR los PUT de «Sustituir»** (decisión 178), en
+4. ~~**Probar con los MiR los PUT de «Sustituir»**~~ (hecho el 2026-11-24:
+   position, docking offset, entrada de marcador y `suberri_mirur`;
+   decisiones 209 y 213) (decisión 178), en
    `mapa-pruebas`: una position movida en un robot, traída y sustituida en
    el otro; un docking offset (cambiar el del propio marcador o volver a
    detectarlo: al recalibrar `FM-mapa-pruebasH2D1-VL` el MiR solo movió su
@@ -4493,6 +4566,19 @@ misiones ficticias en mir-2; luego 1b y 2)
 Los avisos por tiempo anómalo (#5) esperan a las missions reales (#1): hoy
 las del FM son placeholders y no hay tiempos que medir.
 
+- **Estado al cerrar (2026-11-25):** commiteado y subido en los dos repos
+    hasta `7bd57a2` (FM); sin commitear, solo esta nota de cierre y el
+    resumen de `CLAUDE.md`. Hecho el 2026-11-24 y 25: administración y «Sustituir»
+    con los MiR (208, 209, 213), herramientas con mir-2 y registros PLC
+    reales (210), varias herramientas por order (211) y por tipo de tarea
+    (212), OMRON: retomar tras reiniciar y `gotoPoint`/`MacroTask` en el
+    digital (214, 215), y los fallos de una revisión de usabilidad (216;
+    las mejoras, en #45). mir-2 lleva `vgc10` o la última que se le puso en
+    las pruebas; mir-1 sigue en mantenimiento (`SERVICE`). En los robots
+    quedan de prueba: `prueba-traer` (los dos), `prueba-cola` (los dos) y
+    las missions `prueba-cambio-herramienta`/`prueba-coger-herramienta`
+    con el tipo de tarea `coger_herramienta` (mir-2); `prueba-pregunta`
+    sigue como borrador sin commitear en `mirur-instalacion`.
 - **Estado al cerrar (2026-11-07):** todo commiteado y subido, en los dos
     repos; ningún FM en marcha. Hecho hoy: lo de la revisión de la interfaz
     (decisiones 185–191, con cuatro pasadas del revisor), registro 5 para la
@@ -4559,6 +4645,14 @@ las del FM son placeholders y no hay tiempos que medir.
     (offset calibrado con mir-1).
 **Funcionalidad nueva**
 
+- **#46** **Recogida de pedidos con brazo** (2026-12-04, decisiones 217–220,
+    `../docs/plan-almacen.md`). En este repo: orders con varios nodos (fase
+    2 del plan: 2a varios nodos, 2b action con confirmación, decisión 220)
+    y el módulo `clientes/almacen/` (fase 3). Antes, con robot,
+    las comprobaciones de la fase 0 (decimales en los registros PLC).
+    Por pensar: la integración visual de la web del FM con el módulo (cómo
+    sabe quien usa el FM que un pedido compuesto se hace desde el almacén)
+    y pedir sin voz, desde una página del propio módulo.
 - **#43** **Driver OMRON (ARCL)** (2026-11-20, `docs/plan-omron.md`,
     decisiones 197–207). Hechos el OMRON digital y el driver, probado
     con el LD real desde un FM de prueba (template con parámetros desde

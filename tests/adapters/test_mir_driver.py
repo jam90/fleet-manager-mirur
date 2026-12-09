@@ -265,6 +265,26 @@ def test_mission_con_positions_fijas_solo_en_su_mapa():
     assert d.translate(Action("coger", "a3")).label == "misión 'coger'"
 
 
+def test_position_de_parametro_solo_del_mapa_activo():
+    # Una position de otro mapa como parámetro haría fallar el *Move* en el
+    # MiR: se rechaza antes de postear (la flota prueba otro robot) y la web
+    # no la ofrece. Al cambiar el mapa activo, cambia lo que vale.
+    d, c = _driver()
+    c.extra_positions = [{"name": "Muelle", "guid": "p-muelle", "map": "/v2.0.0/maps/m-otro"}]
+    d.poll()
+    assert d.connect()
+    ir_a = next(a for a in d.describe_actions() if a.action_type == "ir_a")
+    assert ir_a.params[0].choices == ["P1"]
+    with pytest.raises(OrderRejected, match="'Muelle' es del mapa «almacén» y el robot está en «taller»") as e:
+        d.translate(Action("ir_a", "a1", actionParameters=[ActionParameter("target_pos", "Muelle")]))
+    assert e.value.error_type == "NO_ROUTE_TO_TARGET"
+    assert not c.posted
+    c.status["map_id"] = "m-otro"
+    d.poll()
+    assert next(a for a in d.describe_actions() if a.action_type == "ir_a").params[0].choices == ["Muelle"]
+    d.translate(Action("ir_a", "a2", actionParameters=[ActionParameter("target_pos", "Muelle")]))
+
+
 def test_las_positions_fijas_de_una_sub_mission_tambien_atan():
     d, c = _driver()
     c.extra_positions = [{"name": "Muelle", "guid": "p-muelle", "map": "/v2.0.0/maps/m-otro"}]

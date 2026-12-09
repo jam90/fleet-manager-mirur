@@ -1990,7 +1990,7 @@
             traerla. Solo salen aquí las variables de la misión en el MiR.</span>
         </div>
 
-        <div class="field" v-if="actForm.inputs.some(i => i.kind === 'position')">Posiciones admitidas (ninguna marcada = cualquiera del robot)
+        <div class="field" v-if="actForm.inputs.some(i => i.kind === 'position')">Posiciones admitidas (ninguna marcada = cualquiera del mapa activo del robot)
           <div class="allow">
             <label v-for="p in allowOptions" :key="p"><input type="checkbox" :value="p" v-model="actForm.allow"> {{ p }}</label>
           </div>

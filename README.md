@@ -107,7 +107,7 @@ Por `action` (driver `mir`):
 | Clave | Significado |
 |---|---|
 | `mission` | GUID del catálogo (`catalog/missions/`, el mismo en toda la flota sincronizada) o nombre exacto de la mission en la web del MiR, que se resuelve a GUID **por robot** al arrancar |
-| `position_inputs` | `actionParameters` cuyo valor es un **nombre de position**; se traduce a GUID. Ausente → `VALIDATION_FAILURE`; inexistente → `NO_ROUTE_TO_TARGET` |
+| `position_inputs` | `actionParameters` cuyo valor es un **nombre de position**; se traduce a GUID. Ausente → `VALIDATION_FAILURE`; inexistente o de otro mapa que el activo del robot → `NO_ROUTE_TO_TARGET` (la flota prueba otro robot), y la UI solo ofrece las del mapa activo (decisión 221) |
 | `required_inputs` | parámetros obligatorios que se reenvían tal cual (ausente → `VALIDATION_FAILURE`) |
 | `number_inputs` | parámetros obligatorios **numéricos**: `5`, `5.0`, `"5"` o `"2,5"` se mandan al MiR como número (`5`, `2.5`); ausente o no numérico → `VALIDATION_FAILURE`. P.ej. `n_piezas_pedidas` (registro PLC 22). Lista de nombres, o mapping con rango `{n_piezas_pedidas: {min: 1, max: 10, step: 1}}`: fuera de rango → `VALIDATION_FAILURE`, y la UI pinta un deslizador |
 | `positions_allowlist` | (por action) positions admitidas en los `position_inputs` de **esa** action; se suma a la del robot. Fuera de ella → `NO_ROUTE_TO_TARGET`; la UI solo ofrece estas |
