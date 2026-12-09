@@ -3,7 +3,7 @@ import pytest
 from fm.adapters.base import Job, Telemetry
 from fm.adapters.mir.translate import from_vda_order
 from fm.adapters.mir.config import ActionConfig, MirRobotConfig, NumberRange
-from fm.orders import IgnoreOrder, OrderTracker, pick_action
+from fm.orders import IgnoreOrder, OrderTracker, order_steps
 from fm.vda5050.order import OrderRejected, parse_order
 
 ROBOT = MirRobotConfig("mir-1", "h", "a", {
@@ -41,28 +41,33 @@ def test_parse_valida_estructura():
         parse_order({"orderId": "o", "orderUpdateId": "0", "nodes": [], "edges": []})
 
 
-def test_una_sola_action():
+def test_pasos_en_orden_sin_los_hechos_y_sin_ids_repetidos():
+    # Decisión 218: una o más actions; antes se rechazaba más de una.
     o = order(actions=[{"actionType": "coger", "actionId": "a1"}, {"actionType": "dejar", "actionId": "a2"}])
-    with pytest.raises(OrderRejected, match="solo se admite una action"):
-        pick_action(o)
-    assert pick_action(o, {"a1"}).actionId == "a2"
+    assert [a.actionId for a in order_steps(o)] == ["a1", "a2"]
+    assert [a.actionId for a in order_steps(o, {"a1"})] == ["a2"]
+    with pytest.raises(OrderRejected, match="ninguna action"):
+        order_steps(o, {"a1", "a2"})
+    rep = order(actions=[{"actionType": "coger", "actionId": "a1"}, {"actionType": "dejar", "actionId": "a1"}])
+    with pytest.raises(OrderRejected, match="actionId repetido en la order: a1"):
+        order_steps(rep)
 
 
 def test_traduccion_sin_parametros():
-    req = from_vda_order(pick_action(order()), ROBOT, MISSIONS, POSITIONS, INPUTS)
+    req = from_vda_order(order_steps(order())[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert req.mission_guid == "g-coger" and req.parameters == []
 
 
 def test_traduccion_con_position_y_required_y_extra():
     o = order("ir_a", {"target_pos": "H2D1-VL", "pieza": 0, "extra": "x", "ignorado": 1})
-    req = from_vda_order(pick_action(o), ROBOT, MISSIONS, POSITIONS, INPUTS)
+    req = from_vda_order(order_steps(o)[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert req.parameters == [{"id": "target_pos", "value": "g-h2d1"}, {"id": "pieza", "value": 0},
                               {"id": "extra", "value": "x"}]
 
 
 @pytest.mark.parametrize("value, sent", [(5, 5), ("5", 5), (5.0, 5), ("2,5", 2.5), (0, 0), (" 7 ", 7)])
 def test_number_inputs_se_normalizan(value, sent):
-    req = from_vda_order(pick_action(order("pedir", {"n_piezas_pedidas": value})), ROBOT, MISSIONS, POSITIONS, INPUTS)
+    req = from_vda_order(order_steps(order("pedir", {"n_piezas_pedidas": value}))[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert req.parameters == [{"id": "n_piezas_pedidas", "value": sent}]
     assert type(req.parameters[0]["value"]) is type(sent)
 
@@ -70,19 +75,19 @@ def test_number_inputs_se_normalizan(value, sent):
 @pytest.mark.parametrize("value", ["cinco", "", True, None, "nan", "inf"])
 def test_number_inputs_no_numericos(value):
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("pedir", {"n_piezas_pedidas": value})), ROBOT, MISSIONS, POSITIONS, INPUTS)
+        from_vda_order(order_steps(order("pedir", {"n_piezas_pedidas": value}))[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert e.value.error_type == "VALIDATION_FAILURE" and "n_piezas_pedidas" in e.value.description
 
 
 def test_number_inputs_obligatorio():
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("pedir")), ROBOT, MISSIONS, POSITIONS, INPUTS)
+        from_vda_order(order_steps(order("pedir"))[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert e.value.error_type == "VALIDATION_FAILURE" and "n_piezas_pedidas" in e.value.description
 
 
 def test_allowlist_de_la_action_y_rango():
     def tr(pos, n):
-        return from_vda_order(pick_action(order("llevar", {"target_pos": pos, "n_piezas_pedidas": n})),
+        return from_vda_order(order_steps(order("llevar", {"target_pos": pos, "n_piezas_pedidas": n}))[0],
                               ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert tr("Montaje", "10").parameters == [{"id": "target_pos", "value": "g-montaje"},
                                               {"id": "n_piezas_pedidas", "value": 10}]
@@ -96,26 +101,26 @@ def test_allowlist_de_la_action_y_rango():
         assert e.value.error_type == "VALIDATION_FAILURE" and "fuera de rango [1, 10]" in e.value.description
     # La allowlist del robot se suma: Montaje está en la de la action pero no en la del robot.
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("llevar", {"target_pos": "Montaje", "n_piezas_pedidas": 2})),
+        from_vda_order(order_steps(order("llevar", {"target_pos": "Montaje", "n_piezas_pedidas": 2}))[0],
                        ROBOT, MISSIONS, POSITIONS, INPUTS, allowlist={"H2D1-VL"})
     assert e.value.error_type == "NO_ROUTE_TO_TARGET"
 
 
 def test_errores_de_traduccion():
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("volar")), ROBOT, MISSIONS, POSITIONS, INPUTS)
+        from_vda_order(order_steps(order("volar"))[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert e.value.error_type == "INVALID_ORDER_ACTION"
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("ir_a", {"pieza": 1})), ROBOT, MISSIONS, POSITIONS, INPUTS)
+        from_vda_order(order_steps(order("ir_a", {"pieza": 1}))[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert e.value.error_type == "VALIDATION_FAILURE" and "target_pos" in e.value.description
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("ir_a", {"target_pos": "NoExiste", "pieza": 1})), ROBOT, MISSIONS, POSITIONS, INPUTS)
+        from_vda_order(order_steps(order("ir_a", {"target_pos": "NoExiste", "pieza": 1}))[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     assert e.value.error_type == "NO_ROUTE_TO_TARGET"
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order("ir_a", {"target_pos": "H2D1-VL", "pieza": 1})), ROBOT, MISSIONS, POSITIONS, INPUTS, allowlist={"H2D2-VL"})
+        from_vda_order(order_steps(order("ir_a", {"target_pos": "H2D1-VL", "pieza": 1}))[0], ROBOT, MISSIONS, POSITIONS, INPUTS, allowlist={"H2D2-VL"})
     assert e.value.error_type == "NO_ROUTE_TO_TARGET"
     with pytest.raises(OrderRejected) as e:
-        from_vda_order(pick_action(order()), ROBOT, {}, POSITIONS, INPUTS)
+        from_vda_order(order_steps(order())[0], ROBOT, {}, POSITIONS, INPUTS)
     assert e.value.error_type == "NO_ROUTE_TO_TARGET"
 
 
@@ -129,7 +134,7 @@ class FakeDriver:
 
 
 def _accept(t, o):
-    req = from_vda_order(pick_action(o), ROBOT, MISSIONS, POSITIONS, INPUTS)
+    req = from_vda_order(order_steps(o)[0], ROBOT, MISSIONS, POSITIONS, INPUTS)
     job = Job(req.action, f"mission '{req.mission_name}'", req)
     t.accept(o, job, "42")
     return job

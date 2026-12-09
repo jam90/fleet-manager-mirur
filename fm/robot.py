@@ -14,9 +14,9 @@ from fm.charge import ChargeGuard
 from fm.config import AutoChargeConfig, RobotConfig
 from fm.idle import IdleGuard
 from fm.maintenance import MaintenanceStore
-from fm.orders import OrderTracker, pick_action
+from fm.orders import ActiveOrder, OrderTracker, order_steps
 from fm.vda5050.order import Order, OrderRejected
-from fm.tools import needed_tools, pick_tool, tool_problem, with_tool
+from fm.tools import order_tools, pick_tool, tool_problem, with_tool
 from fm.vda5050.state import (E_MOBILE_ROBOT_NOT_AVAILABLE, E_ORDER_EXECUTION_FAILED,
                               E_ROBOT_OUTSIDE_SITE, E_ROBOT_UNREACHABLE, E_TOOL_NOT_AVAILABLE, I_MAINTENANCE,
                               I_MAINTENANCE_PENDING, I_TOOL_REQUESTED, Error, Info, State)
@@ -117,8 +117,12 @@ class Robot:
         self.orders.poll(self.driver)
         self.orders.watch_duration(now, self.last_telemetry.paused, self.cfg.expected_s)
         # En mantenimiento no se lanza ninguna carga, pero la que ya estaba
-        # en marcha se sigue hasta que acabe (decisión 168).
-        self.charge.tick(self.driver, self.last_telemetry, launch=not self.in_maintenance)
+        # en marcha se sigue hasta que acabe (decisión 168). Tampoco en mitad
+        # de una order de varios pasos: se colaría entre dos (decisión 218);
+        # en el último, se encola detrás como siempre.
+        a = self.orders.active
+        mid_order = a is not None and a.alive and a.more_steps
+        self.charge.tick(self.driver, self.last_telemetry, launch=not self.in_maintenance and not mid_order)
         t = self.last_telemetry
         # Una parada de seguridad (alguien se acerca) no corta la cuenta de la
         # vuelta a la espera: solo retrasa la salida (decisión 172).
@@ -161,13 +165,18 @@ class Robot:
         return ov
 
     def requested_tool(self) -> str | None:
-        """La herramienta que pide la order en curso (decisión 184), o None."""
+        """La herramienta que pide la order en curso (decisión 184), o None.
+        Con varios pasos, la de toda la order (es una sola, decisión 218),
+        también en un paso que no la usa: sigue reservada en el soporte."""
         a = self.orders.active
-        key = a and a.alive and self.cfg.tool_inputs.get(a.job.action.actionType)
-        if not key:
+        if a is None or not a.alive:
             return None
-        value = a.job.action.params().get(key)
-        return str(value) if value is not None else None
+        for job in a.jobs:
+            key = self.cfg.tool_inputs.get(job.action.actionType)
+            value = job.action.params().get(key) if key else None
+            if value is not None:
+                return str(value)
+        return None
 
     def state(self, header: dict) -> State:
         """`state` VDA de este robot: telemetría + overlay del FM + el gancho
@@ -292,11 +301,12 @@ class Robot:
             self.log.info("en mantenimiento (SERVICE): el FM no le manda nada")
         self._in_service = self.in_service
 
-    def translate_order(self, order: Order, tool: str | None = None) -> Job:
-        """Valida reglas de ciclo de vida + traduce a `Job` del driver. Sin red.
-        Lanza IgnoreOrder / OrderRejected. `tool`: la herramienta con que la
-        hará, si ya la ha elegido el `Dispatcher` (decisión 211); si no, la
-        elige el robot entre las que pide la order."""
+    def translate_order(self, order: Order, tool: str | None = None) -> list[Job]:
+        """Valida reglas de ciclo de vida + traduce a `Job`s del driver, uno
+        por paso (decisión 218): si uno no se puede, se rechaza entera antes
+        de empezar. Sin red. Lanza IgnoreOrder / OrderRejected. `tool`: la
+        herramienta con que la hará, si ya la ha elegido el `Dispatcher`
+        (decisión 211); si no, la elige el robot entre las que pide la order."""
         self.orders.check_new(order, self.last_telemetry)
         if self.in_maintenance:
             raise OrderRejected(E_MOBILE_ROBOT_NOT_AVAILABLE, self.maintenance_reason)
@@ -305,27 +315,33 @@ class Robot:
         if self.foreign_busy:
             raise OrderRejected(E_MOBILE_ROBOT_NOT_AVAILABLE,
                                 "el robot ejecuta un trabajo ajeno al FM (lanzado desde la web)")
-        action = pick_action(order, self.orders.done_action_ids(order))
-        return self.driver.translate(self.resolve_tool(action, tool))
+        steps = order_steps(order, self.orders.done_action_ids(order))
+        return [self.driver.translate(a) for a in self.resolve_tool(steps, tool)]
 
-    def tool_options(self, action) -> list[str] | None:
-        """Las herramientas con que vale `action` en este robot (None = su
-        action no usa herramienta). Lanza validationError como `needed_tools`."""
-        key = self.cfg.tool_inputs.get(action.actionType)
-        if not key:
+    def tool_options(self, steps) -> list[str] | None:
+        """Las herramientas con que vale la order (sus pasos, o una action
+        suelta) en este robot (None = no usa herramienta). Lanza
+        validationError como `order_tools`."""
+        steps = [steps] if not isinstance(steps, list) else steps
+        specs = {a.actionType: {"tool_input": key,
+                                "tools": (self.cfg.raw.get("actions") or {}).get(a.actionType, {}).get("tools")}
+                 for a in steps if (key := self.cfg.tool_inputs.get(a.actionType))}
+        if not specs:
             return None
-        spec = {"tool_input": key, "tools": (self.cfg.raw.get("actions") or {}).get(action.actionType, {}).get("tools")}
-        return needed_tools(action, {action.actionType: spec}, self.cfg.raw.get("tool_codes") or {})
+        return order_tools(steps, specs, self.cfg.raw.get("tool_codes") or {})
 
-    def resolve_tool(self, action, tool: str | None = None):
+    def resolve_tool(self, steps, tool: str | None = None):
         """Si la order pide herramienta (decisión 184), este robot tiene que
         llevarla o tenerla en su cambiador. En una `fleet/order` ya lo ha
         mirado el asignador; aquí cuenta para las dirigidas a este robot y por
-        si ha cambiado lo que lleva desde entonces. Devuelve la action con UNA
-        herramienta (decisión 211): la elegida, o la que prefiere este robot."""
-        options = self.tool_options(action)
+        si ha cambiado lo que lleva desde entonces. Devuelve los pasos (o la
+        action suelta) con UNA herramienta (decisión 211), la misma en todos
+        los que la usan (218): la elegida, o la que prefiere este robot."""
+        single = not isinstance(steps, list)
+        steps = [steps] if single else steps
+        options = self.tool_options(steps)
         if options is None:
-            return action
+            return steps[0] if single else steps
         t = self.last_telemetry
         mounted = t.tool if t else None
         if tool is None:
@@ -336,15 +352,22 @@ class Robot:
             problem = tool_problem(tool, mounted, self.cfg.tool_changer)
         if problem:
             raise OrderRejected(E_TOOL_NOT_AVAILABLE, problem)
-        return with_tool(action, self.cfg.tool_inputs[action.actionType], tool)
+        out = [with_tool(a, key, tool) if (key := self.cfg.tool_inputs.get(a.actionType)) else a for a in steps]
+        return out[0] if single else out
 
-    def execute(self, order: Order, job: Job, priority: int = 0) -> str:
-        """Lanza el job en el robot y lo registra en el tracker. Devuelve el job_id.
+    def execute(self, order: Order, jobs: Job | list[Job], priority: int = 0, tag: str | None = None) -> str:
+        """Lanza el primer paso en el robot y registra la order en el tracker.
+        Devuelve el job_id. `tag`: la de la tarea de la cola (`Task.tag`); los
+        pasos siguientes la llevan con su número (`step_tag`).
 
         Si el robot no lo acepta (red caída, 4xx del MiR...) lanza
         `OrderRejected`, como cualquier otro rechazo: así `fleet/order` recibe
         su `order_response REJECTED` y `<serial>/order` deja el error en
         `state.errors`, en vez de acabar en una excepción sin respuesta."""
+        jobs = [jobs] if isinstance(jobs, Job) else list(jobs)
+        job = jobs[0]
+        if tag is not None:
+            job.tag = tag
         self.idle.cancel(self.driver)        # si iba a la espera, deja de ir
         try:
             job_id = self.driver.execute(job, priority)
@@ -359,5 +382,28 @@ class Robot:
             error_type = E_ROBOT_UNREACHABLE if isinstance(e, OSError) else E_ORDER_EXECUTION_FAILED
             raise OrderRejected(error_type, f"el robot no aceptó {job.label}: "
                                             f"{type(e).__name__}: {str(e)[:160]}") from e
-        self.orders.accept(order, job, job_id)
+        self.orders.accept(order, jobs, job_id, tag=job.tag)
+        return job_id
+
+    def advance(self, before_post: Callable[["Robot", ActiveOrder], None] | None = None) -> str | None:
+        """Si el paso en curso de la order terminó bien y queda otro, lo lanza
+        (decisión 218). Lo llama el hilo principal en cada tick: toca la red de
+        este robot, como `execute`. `before_post(robot, active)` se llama justo
+        antes del POST, con el paso nuevo ya puesto, para guardarlo en la cola
+        (si el FM se cae ahí, al arrancar lo busca en el robot en vez de
+        lanzarlo otra vez). Devuelve el job_id lanzado, o None."""
+        a = self.orders.active
+        if a is None or not a.advance_due:
+            return None
+        job = self.orders.next_job()
+        if before_post is not None:
+            before_post(self, a)
+        try:
+            job_id = self.driver.execute(job, 0)
+        except Exception as e:
+            # Como en `execute`: tras un timeout el robot pudo encolarlo igual
+            # y se verá como trabajo ajeno; no se reintenta.
+            self.orders.start_failed(f"el robot no aceptó {job.label}: {type(e).__name__}: {str(e)[:160]}")
+            return None
+        self.orders.started(job_id)
         return job_id

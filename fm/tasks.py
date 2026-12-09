@@ -64,7 +64,8 @@ class Task:
     status: str = QUEUED
     announced: bool = False            # ya se publicó `QUEUED` al emisor
     serial: str | None = None          # robot, desde ASSIGNED
-    job_id: str | None = None          # id del driver (entrada de la mission_queue del MiR)
+    job_id: str | None = None          # id del driver del paso en curso (entrada de la mission_queue del MiR)
+    step: int = 0                      # paso en curso de una order de varios (decisión 218)
     assigned_at: float | None = None
     finished_at: float | None = None
     result: str = ""                   # motivo de FAILED / CANCELLED / EXPIRED
@@ -151,7 +152,8 @@ CREATE TABLE IF NOT EXISTS tasks (
     status      TEXT    NOT NULL,              -- QUEUED, ASSIGNING, ASSIGNED, FINISHED…
     announced   INTEGER NOT NULL DEFAULT 0,    -- ya se respondió QUEUED al emisor
     serial      TEXT,                          -- robot, desde ASSIGNING
-    job_id      TEXT,                          -- id del driver (mission_queue del MiR)
+    job_id      TEXT,                          -- id del driver del paso en curso (mission_queue del MiR)
+    step        INTEGER NOT NULL DEFAULT 0,    -- paso en curso (orders de varios nodos)
     received_at REAL    NOT NULL,              -- epoch UTC (al relanzarla, cuándo se relanzó)
     assigned_at REAL,
     finished_at REAL,
@@ -163,7 +165,7 @@ CREATE INDEX IF NOT EXISTS tasks_order ON tasks(order_id);
 """
 
 # Columnas que cambian a lo largo de la vida de una tarea (`save`).
-_MUTABLE = ("update_id", "action_type", "payload", "status", "announced", "serial", "job_id",
+_MUTABLE = ("update_id", "action_type", "payload", "status", "announced", "serial", "job_id", "step",
             "received_at", "assigned_at", "finished_at", "result", "waiting")
 
 
@@ -189,6 +191,10 @@ class SqliteTaskStore:
         self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        # Ficheros de antes de las orders de varios nodos (decisión 218): sin la columna `step`.
+        if "step" not in {r["name"] for r in self.db.execute("PRAGMA table_info(tasks)")}:
+            self.db.execute("ALTER TABLE tasks ADD COLUMN step INTEGER NOT NULL DEFAULT 0")
+            self.db.commit()
         if keep_days is not None:
             limit = (now if now is not None else time.time()) - keep_days * 86400
             alive = tuple(ALIVE)
@@ -243,14 +249,14 @@ class SqliteTaskStore:
     @staticmethod
     def _values(t: Task) -> tuple:
         return (t.update_id, t.action_type, json.dumps(t.raw, ensure_ascii=False), t.status,
-                int(t.announced), t.serial, t.job_id, t.received_at, t.assigned_at, t.finished_at,
+                int(t.announced), t.serial, t.job_id, t.step, t.received_at, t.assigned_at, t.finished_at,
                 t.result, t.waiting)
 
     @staticmethod
     def _task(r: sqlite3.Row) -> Task:
         raw = json.loads(r["payload"])
         return Task(parse_order(raw), r["action_type"], r["received_at"], status=r["status"],
-                    announced=bool(r["announced"]), serial=r["serial"], job_id=r["job_id"],
+                    announced=bool(r["announced"]), serial=r["serial"], job_id=r["job_id"], step=r["step"],
                     assigned_at=r["assigned_at"], finished_at=r["finished_at"], result=r["result"],
                     waiting=r["waiting"], raw=raw, id=r["id"])
 

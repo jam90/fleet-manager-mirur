@@ -196,6 +196,18 @@ class SimDriver:
                  self._jobs[job_id].ends - now)
         return job_id
 
+    def find_job(self, tag: str) -> str | None:
+        """Gancho opcional: el job lanzado con esa etiqueta (`Job.tag`). Los
+        jobs viven en este objeto: tras reiniciar el proceso del FM no queda
+        ninguno, pero en los tests el mismo driver hace de robot que sigue
+        encendido y permite probar el reinicio sin hardware."""
+        return next((i for i, j in self._jobs.items() if j.job.tag == tag), None)
+
+    def adopt_job(self, job_id: str) -> None:
+        """Gancho opcional: retomar un job tras reiniciar el FM."""
+        if job_id not in self._jobs:
+            raise KeyError(f"el sim no tiene el job {job_id}")
+
     def job_status(self, job_id: str) -> JobStatus | None:
         j = self._jobs.get(job_id)
         return j.status(self._now()) if j else None

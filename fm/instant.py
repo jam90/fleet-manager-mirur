@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 from typing import Callable
 
+from fm.adapters.base import JOB_ALIVE
 from fm.robot import Robot
 from fm.vda5050.order import Action
 from fm.vda5050.state import (E_INVALID_INSTANT_ACTION, E_NO_ORDER_TO_CANCEL, ActionState, Error,
@@ -87,7 +88,10 @@ def _apply_one(robot: Robot, a: Action, publish_state: Callable[[Robot], None],
         active = robot.orders.active
         if active is None or not active.alive:
             raise InstantFailed(E_NO_ORDER_TO_CANCEL, "no hay ninguna order activa que cancelar")
-        d.cancel(active.job_id)
+        # Entre dos pasos de una order de varios nodos no hay nada vivo en el
+        # robot: basta con no lanzar el siguiente (decisión 218).
+        if active.job_status in JOB_ALIVE and active.job_id is not None:
+            d.cancel(active.job_id)
         robot.orders.cancel()
     elif a.actionType == "stateRequest":
         publish_state(robot)

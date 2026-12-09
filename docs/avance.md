@@ -4519,6 +4519,46 @@ Probado con mir-1 el mismo día (brazo simulado con `prueba_estado`):
      errores de sus missions. En una order de varios nodos (#46, fase 2a),
      el pedido falla en esa parada y no sigue.
 
+## 2026-12-09 — Orders con varios nodos (#46, fase 2a; decisión 218)
+
+Hecho sin robot, con tests (`tests/test_multinode.py`). Cada action de cada
+nodo es un **paso** (en MiR, una mission); se lanzan de uno en uno, en orden
+de `sequenceId`, en el mismo robot. Cómo queda:
+
+- `fm/orders.py`: `order_steps()` sustituye a `pick_action()` (adiós al
+  límite de una action; `actionId` repetido → `VALIDATION_FAILURE`).
+  `ActiveOrder` guarda todos los jobs y el paso en curso; `alive` es «el paso
+  vive o queda otro», así que todo lo que mira `busy` (asignador, cola,
+  vuelta a la espera, mantenimiento) ve el robot ocupado también entre dos
+  pasos. Paso que falla o se cancela: la order termina y los que faltaban
+  salen `FAILED` («no se ejecuta: la order se cortó en …»).
+- Lanzar el siguiente toca la red: `Robot.advance()`, desde el hilo
+  principal, en `Dispatcher.tick()` antes de seguir las tareas (también para
+  orders dirigidas). `poll()` sigue sin lanzar nada.
+- Al aceptar se traducen **todos** los pasos en el robot candidato
+  (`_check_feasible`, `_try_assign`, `_readopt`): si uno no vale, la flota
+  prueba otro robot; si no vale ninguno, se rechaza antes de empezar.
+- Herramienta: una para toda la order, la común a los pasos que la usan
+  (`fm.tools.order_tools`); sin común → `VALIDATION_FAILURE`. Sigue
+  reservada en el soporte también en un paso que no la usa.
+- Auto-carga: no se lanza entre dos pasos (se colaría en la cola del MiR);
+  en el último sí, encolada detrás como siempre.
+- Reinicio: la tarea guarda el paso en curso (`step`, columna nueva en
+  SQLite, añadida sola a los ficheros viejos). Antes de cada POST la tarea
+  pasa a `ASSIGNING` con su paso, como en la decisión 161; cada paso lleva la
+  etiqueta de la tarea con `#<n>` (`step_tag`). Si el FM se cae lanzando el
+  paso n > 1 y el robot no lo tiene, se lanza ese paso (no vuelve a la cola:
+  el robot ya hizo los anteriores). El driver `sim` gana `find_job` y
+  `adopt_job` para probarlo sin robot.
+- Límites: 32 nodos y 8 actions por nodo (`MAX_ORDER_NODES`,
+  `MAX_NODE_ACTIONS`), declarados en el `factsheet`.
+- `Task.action_type` de una order de varios pasos: sus tipos sin repetir
+  unidos con `+` (`cogerv2+entregar`), para la cola y la web.
+
+Sin cambios: la API REST del FM y «Nueva tarea» siguen mandando un nodo.
+Falta probarlo con mir-1: una order de dos `cogerv2` y otra action, enviada
+a mano.
+
 ## Pendiente (a 2026-10-29)
 
 Lista única de lo abierto. **Los números (`#21`) son identificadores, no orden:** se
@@ -4591,6 +4631,16 @@ probados con los MiR**; lo siguiente, a elegir entre lo de abajo (#45, #39,
 Los avisos por tiempo anómalo (#5) esperan a las missions reales (#1): hoy
 las del FM son placeholders y no hay tiempos que medir.
 
+- **Estado al cerrar (2026-12-09):** commiteado en los dos repos, sin
+    subir a GitHub. Hecho hoy: `cogerv2` en mir-1 con el brazo simulado
+    (`prueba_estado`), probada con el robot (decisión 222: fallo del brazo →
+    robot en Error hasta `clearErrors`); positions de parámetro solo del mapa
+    activo (221, probada); orders con varios nodos (218, fase 2a, solo
+    tests). Siguiente: probar la 2a con mir-1 (una order de dos `cogerv2` y
+    otro paso, por MQTT) y después la 2b (action con confirmación, 220).
+    mir-2 está en el mapa `suberri` (no recibe orders con el site de la
+    flota). Sin commitear en `mirur-instalacion`: el borrador
+    `prueba-pregunta` (`-013`), como antes.
 - **Estado al cerrar (2026-11-25):** commiteado y subido en los dos repos
     hasta `7bd57a2` (FM); sin commitear, solo esta nota de cierre y el
     resumen de `CLAUDE.md`. Hecho el 2026-11-24 y 25: administración y «Sustituir»
@@ -4671,10 +4721,12 @@ las del FM son placeholders y no hay tiempos que medir.
 **Funcionalidad nueva**
 
 - **#46** **Recogida de pedidos con brazo** (2026-12-04, decisiones 217–220,
-    `../docs/plan-almacen.md`). En este repo: orders con varios nodos (fase
-    2 del plan: 2a varios nodos, 2b action con confirmación, decisión 220)
-    y el módulo `clientes/almacen/` (fase 3). Antes, con robot,
-    las comprobaciones de la fase 0 (decimales en los registros PLC).
+    `../docs/plan-almacen.md`). Hecho el 2026-12-09: `cogerv2` en mir-1
+    con el brazo simulado (fase 1 sin UR), decimales en los registros del
+    MiR (fase 0, lado MiR) y orders con varios nodos (fase 2a, sin probar
+    con robot). Falta: 2b (action con confirmación, decisión 220), el módulo
+    `clientes/almacen/` (fase 3), el programa del UR y su lado de los
+    registros.
     Por pensar: la integración visual de la web del FM con el módulo (cómo
     sabe quien usa el FM que un pedido compuesto se hace desde el almacén)
     y pedir sin voz, desde una página del propio módulo.

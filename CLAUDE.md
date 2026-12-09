@@ -180,7 +180,8 @@ Servicio Python ("Fleet Manager", FM) que gestiona una flota de **MiR250**
   `fleet/order` tiene cola en el FM (`docs/plan-cola.md`). Lo que ningún
   robot podrá hacer nunca se sigue rechazando con motivo.
 - Navegación por grafo `nodes`/`edges` del VDA 5050: el MiR navega solo con sus
-  missions. Los `nodes` de la order son **un único nodo lógico** con `actions`.
+  missions. Cada nodo de la order es un punto lógico con sus `actions`, y
+  cada action, una mission (decisión 218: varios nodos, en orden).
 - Cambio de herramienta, catálogo de piezas, PLC (eso era del proyecto anterior).
 - Persistencia: el estado vive en RAM y en el robot. Excepciones: la cola de
   `fleet/order`, en SQLite (decisión 160, `docs/plan-cola.md`), y qué robots
@@ -454,8 +455,12 @@ Reglas (§6.1.4 del estándar, obligatorias para poder decir "cumple VDA 5050"):
 - **Nueva order con otro `orderId` mientras hay una activa:** el estándar lo
   permite si la anterior ha terminado; si sigue viva, rechazar con `orderError`
   (aquí no hay "cola" por robot).
-- Solo se ejecuta la **primera action del primer nodo `released`**. Más actions/nodos
-  → `validationError` explicando el límite (mejor rechazar que ejecutar a medias).
+- ~~Solo se ejecuta la primera action del primer nodo `released`~~ —
+  **cambiado el 2026-12-09** (decisión 218, #46 fase 2a): cada action de
+  cada nodo es un paso (una mission), y se hacen en orden en el mismo robot,
+  que sigue ocupado hasta el último. Se traducen todos al aceptar; si un paso
+  falla o se cancela, la order termina ahí. Una sola herramienta para toda la
+  order. Ver README («`order` aceptada»).
 - `actionType` no mapeado para ese robot → `noRouteError`.
 - Parámetro obligatorio ausente → `validationError`.
 
@@ -524,7 +529,7 @@ asignador. Los errores de **ejecución** posteriores (mission `Aborted`) van a
 
 | `errorType` | Cuándo |
 |---|---|
-| `validationError` | JSON malformado, header ≠ topic, `orderUpdateId` regresivo, parámetro obligatorio ausente, más de una action |
+| `validationError` | JSON malformado, header ≠ topic, `orderUpdateId` regresivo, parámetro obligatorio ausente, `actionId` repetido, más de 32 nodos u 8 actions por nodo |
 | `noRouteError` | `actionType` no mapeado, position inexistente o fuera de allowlist |
 | `orderError` | asignador sin candidatos (ocupado/batería), mission `Aborted`/`Cancelled`, `cancelOrder` aplicado |
 

@@ -70,6 +70,26 @@ def needed_tools(action: Action, actions: Mapping[str, dict], tools: Mapping[str
     return names
 
 
+def order_tools(steps: Collection[Action], actions: Mapping[str, dict],
+                tools: Mapping[str, dict]) -> list[str] | None:
+    """Las herramientas con que vale una order de varios pasos (decisión
+    218): la herramienta se elige una vez para toda la order, así que tiene
+    que valer para todos los pasos que usan una. Sin ninguno, None. En el
+    orden de preferencia del primer paso que la usa. Lanza `OrderRejected`
+    (validationError) como `needed_tools`, o si no hay ninguna común: un
+    robot no podría hacerla con la que lleva."""
+    lists = [(a, t) for a in steps if (t := needed_tools(a, actions, tools)) is not None]
+    if not lists:
+        return None
+    common = [t for t in lists[0][1] if all(t in other for _, other in lists[1:])]
+    if not common:
+        raise OrderRejected(E_VALIDATION_FAILURE,
+                            "los pasos de la order piden herramientas distintas ("
+                            + "; ".join(f"{a.actionId}: {tools_label(t)}" for a, t in lists)
+                            + "): un robot la hace con una sola")
+    return common
+
+
 def tools_label(tools: Collection[str]) -> str:
     """`dh` o `dh,vgc10`: como se escribe en la order (para la cola y la web)."""
     return ",".join(tools)

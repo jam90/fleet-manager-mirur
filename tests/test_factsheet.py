@@ -32,7 +32,7 @@ def test_mir_factsheet_valida_y_lista_actions():
     descr = [p["description"] for p in acts["ir_a"]["actionParameters"]]
     assert descr == ["nombre de posición: Deshecho, Montaje", "text", "number en [1, 10]"]
     assert acts["cancelOrder"]["actionScopes"] == ["INSTANT"] and acts["factsheetRequest"]["actionScopes"] == ["INSTANT"]
-    assert fs["protocolLimits"]["maximumArrayLengths"]["node.actions"] == 1
+    assert fs["protocolLimits"]["maximumArrayLengths"]["node.actions"] == 8
     assert fs["manufacturer"] == "MiR" and fs["serialNumber"] == "mir-1"
 
 

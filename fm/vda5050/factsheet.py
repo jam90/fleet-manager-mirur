@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from fm.adapters.base import ActionInfo, RobotSpec, describe_actions
 from fm.vda5050.state import drop_none
+from fm.vda5050.order import MAX_NODE_ACTIONS, MAX_ORDER_NODES
 
 # instantActions que atiende el core (fm/instant.py)
 INSTANT_ACTIONS = ("startPause", "stopPause", "cancelOrder", "stateRequest", "factsheetRequest",
@@ -17,10 +18,12 @@ INSTANT_ACTIONS = ("startPause", "stopPause", "cancelOrder", "stateRequest", "fa
                    "retryIdleReturn",                       # propia: vuelta a la espera (decisión 171)
                    "clearErrors")                           # propia: reset y reanudar (decisión 173)
 
-# Límites del FM, no del robot: los que impone el ciclo de orders (decisiones 10/11).
+# Límites del FM, no del robot: los que impone el ciclo de orders (decisión 218;
+# antes, un nodo y una action, decisiones 10/11).
 PROTOCOL_LIMITS = {
     "maximumStringLengths": {"maximumMessageLength": 65536, "maximumIdLength": 128, "idNumericalOnly": False},
-    "maximumArrayLengths": {"order.nodes": 1, "order.edges": 0, "node.actions": 1,
+    "maximumArrayLengths": {"order.nodes": MAX_ORDER_NODES, "order.edges": MAX_ORDER_NODES - 1,
+                            "node.actions": MAX_NODE_ACTIONS,
                             "instantActions": 8, "actions.actionsParameters": 16},
     "timing": {"minimumOrderInterval": 0.5, "minimumStateInterval": 1.0, "defaultStateInterval": 1.0},
 }

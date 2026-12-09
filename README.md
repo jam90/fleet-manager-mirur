@@ -258,8 +258,20 @@ deben coincidir con los segmentos del topic; para `fleet/*` el header es
 
 ### `order` aceptada (subset)
 
-Un nodo lógico con **una** action. Se admite un nodo inicial sin actions;
-nodos no `released` (horizon) → `VALIDATION_FAILURE`.
+Uno o más nodos, cada uno con sus actions (decisión 218). Cada action es un
+**paso**: en MiR, una mission. Los pasos se hacen en el mismo robot, de uno
+en uno, por `sequenceId` del nodo: el siguiente cuando el anterior termina
+bien. La order está viva hasta el último, así que el robot sigue ocupado
+entre dos pasos (no recibe otras orders, no va a la espera y la auto-carga
+espera al final). Si un paso falla o se cancela, la order termina ahí y los
+que faltaban salen `FAILED` en `actionStates` («no se ejecuta: la order se
+cortó en …»). Al aceptarla se traducen todos los pasos: si uno no se puede
+en un robot (otro mapa, action que no tiene…), la flota prueba otro, y si
+no vale ninguno se rechaza entera antes de empezar. Si la order pide
+herramienta, se elige **una** para toda la order: la que vale en todos los
+pasos que la usan. Hacen falta `nodes - 1` edges (el FM no los usa para
+navegar); como mucho 32 nodos y 8 actions por nodo. Nodos no `released`
+(horizon) → `VALIDATION_FAILURE`.
 
 ```json
 { "headerId": 1, "timestamp": "2026-09-16T11:25:52.000Z", "version": "3.0.0",
@@ -278,13 +290,14 @@ Reglas (§6.1.4 de la norma):
 | mismo `orderId` + mismo `orderUpdateId` | se ignora en silencio |
 | mismo `orderId`, `orderUpdateId` menor | `OUTDATED_ORDER_UPDATE` |
 | mismo `orderId`, `orderUpdateId` mayor, order viva | `VALIDATION_FAILURE` (v1 no amplía orders en curso) |
-| mismo `orderId`, `orderUpdateId` mayor, order terminada | se acepta; se ejecuta la primera action no `FINISHED` |
+| mismo `orderId`, `orderUpdateId` mayor, order terminada | se acepta; se ejecutan las actions no `FINISHED` |
 | otro `orderId` con order viva | `OTHER_ORDER_ACTIVE` |
 | robot en Manual / Error / EmergencyStop, o llave no en `auto` | `MOBILE_ROBOT_NOT_AVAILABLE` |
 | robot ejecutando una mission lanzada desde la web | `MOBILE_ROBOT_NOT_AVAILABLE` |
 | mapa activo del robot de otro site que el de la flota (`site:`) | `MOBILE_ROBOT_NOT_AVAILABLE` |
 | la mission va a positions fijas de un mapa que no es el activo del robot | `NO_ROUTE_TO_TARGET` (la flota prueba otro robot) |
-| más de una action pendiente | `VALIDATION_FAILURE` |
+| `actionId` repetido en la order, más de 32 nodos o de 8 actions en un nodo | `VALIDATION_FAILURE` |
+| los pasos piden herramientas sin ninguna en común | `VALIDATION_FAILURE` |
 | `actionType` no mapeado en ese robot | `INVALID_ORDER_ACTION` |
 | position inexistente / fuera de allowlist / mission ausente en el robot | `NO_ROUTE_TO_TARGET` |
 | el robot no responde al encolar la mission (red) | `ROBOT_UNREACHABLE` |
@@ -726,7 +739,7 @@ carga, velocidades, dimensiones — para MiR250, los de la hoja de datos) y
 `describe_actions()`. `protocolFeatures.mobileRobotActions` lista los
 `actionType` de `fleet.yaml` (scope `NODE`, con sus `actionParameters`) y las
 instantActions soportadas (scope `INSTANT`); `protocolLimits` refleja los
-límites del FM (una action por order, sin edges). Válido contra el schema
+límites del FM (32 nodos, 8 actions por nodo). Válido contra el schema
 oficial (con el parche `pauseAllowed`/`cancelAllowed` → boolean, ver
 `schemas/README.md`).
 
@@ -873,8 +886,12 @@ robots:
 
 ## Limitaciones conocidas
 
-- Sin navegación por grafo `nodes`/`edges`: el MiR navega con sus missions; la
-  order es un nodo lógico con una action.
+- Sin navegación por grafo `nodes`/`edges`: el MiR navega con sus missions;
+  cada nodo es un punto lógico con sus actions, y cada action una mission.
+- Tras un reinicio del FM, una order de varios nodos se retoma por el paso en
+  curso; ese paso se guarda en la cola antes de lanzarlo, para no repetir
+  ninguno. Las orders dirigidas a un robot (`<serial>/order`) no se guardan:
+  tras un reinicio no se retoman, como antes.
 - `fleet/order` y `order_response` son extensión propia fuera del estándar.
 - Sin coordinación de tráfico entre robots.
 - `safetyState.fieldViolation` siempre `false` (el MiR no lo expone).

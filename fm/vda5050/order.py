@@ -11,6 +11,11 @@ from typing import Any
 
 from fm.vda5050.state import E_VALIDATION_FAILURE
 
+# Límites del FM para una order (decisión 218; antes, un nodo y una action).
+# Los declara el `factsheet` (`protocolLimits`). Holgados para un pedido.
+MAX_ORDER_NODES = 32
+MAX_NODE_ACTIONS = 8
+
 
 class OrderRejected(Exception):
     """Order no aceptable. `error_type` es un errorType VDA; `description` va
@@ -100,6 +105,9 @@ def parse_order(d: dict) -> Order:
     raw_edges = _req(d, "edges", list, "order")
     if not raw_nodes:
         raise OrderRejected(E_VALIDATION_FAILURE, "la order no tiene nodos")
+    if len(raw_nodes) > MAX_ORDER_NODES:
+        raise OrderRejected(E_VALIDATION_FAILURE,
+                            f"la order tiene {len(raw_nodes)} nodos; el máximo es {MAX_ORDER_NODES}")
     if len(raw_edges) != len(raw_nodes) - 1:
         raise OrderRejected(E_VALIDATION_FAILURE,
                             f"edges ({len(raw_edges)}) debe ser nodes-1 ({len(raw_nodes) - 1})")
@@ -110,6 +118,9 @@ def parse_order(d: dict) -> Order:
         if not isinstance(n, dict):
             raise OrderRejected(E_VALIDATION_FAILURE, f"{where} no es un objeto")
         actions = [parse_action(a, f"{where}.actions[{j}]") for j, a in enumerate(n.get("actions") or [])]
+        if len(actions) > MAX_NODE_ACTIONS:
+            raise OrderRejected(E_VALIDATION_FAILURE,
+                                f"{where} tiene {len(actions)} actions; el máximo es {MAX_NODE_ACTIONS}")
         nodes.append(Node(_req(n, "nodeId", str, where), _req(n, "sequenceId", int, where),
                           _req(n, "released", bool, where), actions))
 

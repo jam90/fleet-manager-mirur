@@ -8,6 +8,12 @@ todos ocupados, y `tick()` se la da al primer robot que quede libre. Las
 tareas se reparten por orden de llegada; una que espera a un robot concreto
 no bloquea a las de detrás. `<serial>/order` no pasa por la cola: o se
 acepta o se rechaza, como siempre.
+
+Orders de varios nodos (decisión 218): el robot elegido tiene que poder
+hacer todos los pasos (se traducen todos antes de lanzar el primero), y
+`tick()` lanza el siguiente cuando termina el anterior (`Robot.advance`).
+Antes de cada POST se guarda el paso en la tarea, como `ASSIGNING`: si el
+FM se cae justo ahí, al arrancar lo busca en el robot por su etiqueta.
 """
 from __future__ import annotations
 
@@ -20,9 +26,9 @@ from fm.assigner import NOBODY, assign
 from fm.config import FleetConfig
 from fm.mqtt_bus import FLEET, MqttBus
 from fm.instant import apply_instant_actions
-from fm.orders import IgnoreOrder, pick_action
+from fm.orders import ActiveOrder, IgnoreOrder, order_steps, step_tag
 from fm.robot import Robot
-from fm.tools import needed_tools, pick_tool, stock_problem, tool_holders, tool_problem, tools_label, with_tool
+from fm.tools import order_tools, pick_tool, stock_problem, tool_holders, tools_label, with_tool
 from fm.tasks import (ASSIGNED, ASSIGNING, CANCELLED, EXPIRED, FAILED, FINISHED, QUEUED, REJECTED,
                       RETRYABLE, MemoryTaskStore, Task, TaskStore, iso)
 from fm.vda5050.header import parse_topic, validate_header
@@ -48,6 +54,12 @@ def schema_problem(subtopic: str, data) -> str | None:
     more = len(problems) - SCHEMA_PROBLEMS_SHOWN
     return ("no cumple el schema VDA 5050: " + "; ".join(problems[:SCHEMA_PROBLEMS_SHOWN])
             + (f" (y {more} más)" if more > 0 else ""))
+
+
+def steps_label(steps: list[Action]) -> str:
+    """`Task.action_type` de una order: su actionType, o los de sus pasos
+    sin repetir unidos con `+` (`cogerv2+entregar`). Para la cola y la web."""
+    return "+".join(dict.fromkeys(a.actionType for a in steps))
 
 
 class Dispatcher:
@@ -188,34 +200,35 @@ class Dispatcher:
                 raise OrderRejected(E_VALIDATION_FAILURE,
                                     f"la order '{order.orderId}' está en curso en {prev.serial}: "
                                     "v1 no admite ampliar una order en curso")
-        action = pick_action(order)
-        self._check_feasible(action)
+        steps = order_steps(order)
+        self._check_feasible(steps)
         if prev is not None and prev.status == QUEUED:
             # Actualización de una que todavía espera: conserva su sitio.
-            prev.order, prev.raw, prev.action_type, prev.announced = order, raw, action.actionType, False
+            prev.order, prev.raw, prev.action_type, prev.announced = order, raw, steps_label(steps), False
             self.tasks.save(prev)
             return prev
         waiting = sum(1 for t in self.tasks.alive() if t.status == QUEUED)
         if waiting >= self.cfg.queue.max_size:
             raise OrderRejected(E_QUEUE_FULL, f"la cola está llena ({waiting} tareas esperando)")
-        task = Task(order, action.actionType, self.clock(), raw=raw)
+        task = Task(order, steps_label(steps), self.clock(), raw=raw)
         self.tasks.add(task)
         return task
 
-    def _check_feasible(self, action: Action) -> None:
+    def _check_feasible(self, steps: list[Action]) -> None:
         """¿Hay algún robot de la flota que pueda hacerla, aunque ahora esté
         ocupado? Si no, se rechaza ya: en la cola esperaría para siempre.
-        Traducir no toca la red ni el robot. Con herramienta (decisión 184)
-        vale el que la lleva ahora o la tiene en su cambiador; si no la tiene
-        ninguno, alguien tendría que ponerla a mano: se rechaza y lo dice."""
-        tools = needed_tools(action, self.cfg.actions, self.cfg.tools)
-        key = (self.cfg.actions.get(action.actionType) or {}).get("tool_input")
+        Con varios pasos (decisión 218), el mismo robot tiene que poder hacer
+        todos. Traducir no toca la red ni el robot. Con herramienta (decisión
+        184) vale el que la lleva ahora o la tiene en su cambiador; si no la
+        tiene ninguno, alguien tendría que ponerla a mano: se rechaza y lo dice."""
+        tools = order_tools(steps, self.cfg.actions, self.cfg.tools)
         rejections: dict[str, str] = {}
         failures: dict[str, OrderRejected] = {}
         for serial in sorted(self.robots):
             r = self.robots[serial]
-            if action.actionType not in r.cfg.action_types:
-                rejections[serial] = f"no soporta '{action.actionType}'"
+            missing = [a.actionType for a in steps if a.actionType not in r.cfg.action_types]
+            if missing:
+                rejections[serial] = f"no soporta '{missing[0]}'"
                 continue
             mounted = r.snapshot().tool
             tool, problem = pick_tool(tools, mounted, r.cfg.tool_changer) if tools else (None, "")
@@ -224,7 +237,9 @@ class Dispatcher:
                 continue
             try:
                 # Con varias herramientas, el driver traduce la que usaría este robot.
-                r.driver.translate(with_tool(action, key, tool) if tool else action)
+                for a in steps:
+                    key = (self.cfg.actions.get(a.actionType) or {}).get("tool_input")
+                    r.driver.translate(with_tool(a, key, tool) if tool and key else a)
                 return
             except OrderRejected as e:
                 # VALIDATION_FAILURE es culpa de la order (falta un parámetro,
@@ -235,8 +250,10 @@ class Dispatcher:
         raise self._all_failed(rejections, failures)
 
     def tick(self) -> None:
-        """Cada tick, con la telemetría recién leída: seguir las tareas en
-        curso, caducar las que llevan demasiado esperando y repartir la cola."""
+        """Cada tick, con la telemetría recién leída: lanzar el paso siguiente
+        de las orders de varios nodos, seguir las tareas en curso, caducar las
+        que llevan demasiado esperando y repartir la cola."""
+        self._advance()
         self._follow_assigned()
         self._retry_doubts()
         self._expire()
@@ -255,11 +272,13 @@ class Dispatcher:
         snaps = {s: r.snapshot() for s, r in self.robots.items()}
         try:
             # Se vuelve a mirar en cada intento: la config puede haber cambiado en caliente.
-            tools = needed_tools(pick_action(task.order), self.cfg.actions, self.cfg.tools)
+            steps = order_steps(task.order)
+            tools = order_tools(steps, self.cfg.actions, self.cfg.tools)
         except OrderRejected as e:
             self._drop(task, e)
             return
-        result = assign(task.action_type, snaps, self.cfg, tools, {t: self._tool_stock(t) for t in tools or []})
+        result = assign([a.actionType for a in steps], snaps, self.cfg, tools,
+                        {t: self._tool_stock(t) for t in tools or []})
         if not result.ok:
             self._wait(task, result.reason)
             return
@@ -271,7 +290,7 @@ class Dispatcher:
         for serial in result.ranking:
             robot = self.robots[serial]
             try:
-                job = robot.translate_order(task.order, result.tools.get(serial))
+                jobs = robot.translate_order(task.order, result.tools.get(serial))
             except IgnoreOrder:
                 failures[serial] = OrderRejected(E_NO_MOBILE_ROBOT_AVAILABLE, "ya ha recibido esta order")
                 continue
@@ -285,12 +304,12 @@ class Dispatcher:
             # cae entre el POST y la respuesta, al arrancar busca la tarea en
             # el robot por su etiqueta, en vez de olvidarla o lanzarla dos veces.
             task.status, task.serial, task.assigned_at, task.waiting = ASSIGNING, serial, self.clock(), ""
+            task.step = 0
             self.tasks.save(task)
-            job.tag = task.tag
             # `execute` NO se reintenta en otro robot: tras un timeout el MiR
             # pudo encolarla igual y acabarían dos robots con la misma order.
             try:
-                job_id = robot.execute(task.order, job)
+                job_id = robot.execute(task.order, jobs, tag=task.tag)
             except OrderRejected as e:
                 self._drop(task, e)
                 return
@@ -359,6 +378,39 @@ class Dispatcher:
         log.warning("[fleet] fleet/order %s %s: %s", task.order_id, status, reason)
         self._respond(task.order_id, task.update_id, status, **({"description": reason} | fields))
 
+    def _task_of(self, robot: Robot, a: ActiveOrder) -> Task | None:
+        """La tarea de la cola que está haciendo `robot` (None: order dirigida
+        a él, sin tarea)."""
+        if a.tag is None:
+            return None
+        return next((t for t in self.tasks.alive() if t.serial == robot.serial and t.tag == a.tag
+                     and t.status in (ASSIGNED, ASSIGNING)), None)
+
+    def _advance(self) -> None:
+        """Lanza el paso siguiente de las orders de varios nodos cuyo paso en
+        curso terminó bien (decisión 218), en todos los robots, también las
+        dirigidas. El paso se guarda en su tarea ANTES del POST, como
+        ASSIGNING (decisión 161): si el FM se cae ahí, al arrancar lo busca
+        en el robot por su etiqueta (`step_tag`) y no lo lanza dos veces."""
+        for robot in self.robots.values():
+            a = robot.orders.active
+            if a is None or not a.advance_due:
+                continue
+            task = self._task_of(robot, a)
+
+            def before_post(r: Robot, act: ActiveOrder, task=task) -> None:
+                if task is not None:
+                    task.status, task.step, task.job_id = ASSIGNING, act.index, None
+                    self.tasks.save(task)
+
+            job_id = robot.advance(before_post)
+            if task is not None:
+                # Si no se pudo lanzar, la order ya es FAILED en el robot:
+                # `_follow_assigned` cierra la tarea en este mismo tick.
+                task.status, task.job_id = ASSIGNED, job_id
+                self.tasks.save(task)
+            self.publish_state(robot)
+
     def _follow_assigned(self) -> None:
         """Cierra las tareas cuyo robot ya terminó la order. No se publica:
         el resultado de la ejecución está en el `state` del robot."""
@@ -367,7 +419,7 @@ class Dispatcher:
             if robot is None:
                 continue        # su robot no corre en este FM (`--robot`): se deja como está
             a = robot.orders.active
-            if a is not None and a.job_id == task.job_id and a.order.orderId == task.order_id:
+            if a is not None and a.tag == task.tag and a.order.orderId == task.order_id:
                 if a.alive:
                     continue
                 status, result = (FINISHED if a.job_status == "FINISHED" else FAILED), a.result or ""
@@ -432,18 +484,32 @@ class Dispatcher:
             # Con varias herramientas (decisión 211) no se guardó cuál se eligió: la
             # que lleva ahora si es de la lista (lo normal, ya cambiada), o la que
             # elegiría el robot. Solo cuenta para la reserva del soporte.
-            job = robot.driver.translate(robot.resolve_tool(pick_action(task.order)))
+            jobs = [robot.driver.translate(a) for a in robot.resolve_tool(order_steps(task.order))]
         except OrderRejected as e:
             self._close(task, FAILED, f"el FM se reinició y no puede retomarla: {e.description}")
             return False
-        job.tag = task.tag
+        if task.step >= len(jobs):
+            self._close(task, FAILED, f"el FM se reinició y la order ya no tiene el paso {task.step + 1}")
+            return False
+        for i, job in enumerate(jobs):
+            job.tag = step_tag(task.tag, i)
+        if task.job_id is None:
+            # El paso en curso no llegó al robot (`_resolve_assigning`): el
+            # anterior terminó bien y `_advance` lo lanza en el próximo tick.
+            robot.orders.accept(task.order, jobs, None, index=task.step - 1, tag=task.tag)
+            robot.orders.active.job_status = "FINISHED"
+            robot.orders.active.finished_action_ids.add(jobs[task.step - 1].action.actionId)
+            log.info("[fleet] fleet/order %s: retomada en %s; se lanza el paso %d de %d",
+                     task.order_id, task.serial, task.step + 1, len(jobs))
+            return True
         try:
             adopt(task.job_id)
         except Exception as e:                  # ese job no se puede retomar (decisión 214)
             self._close(task, FAILED, f"el FM se reinició y no puede retomarla: {e}")
             return False
-        robot.orders.accept(task.order, job, task.job_id)
-        log.info("[fleet] fleet/order %s: retomada en %s (job=%s)", task.order_id, task.serial, task.job_id)
+        robot.orders.accept(task.order, jobs, task.job_id, index=task.step, tag=task.tag)
+        steps = f", paso {task.step + 1} de {len(jobs)}" if len(jobs) > 1 else ""
+        log.info("[fleet] fleet/order %s: retomada en %s (job=%s%s)", task.order_id, task.serial, task.job_id, steps)
         return True
 
     def _resolve_assigning(self, task: Task) -> None:
@@ -461,9 +527,21 @@ class Dispatcher:
             self._doubt(task, f"{task.serial} no responde")
             return
         try:
-            job_id = find(task.tag)
+            job_id = find(step_tag(task.tag, task.step))
         except Exception as e:                 # sin red, la marca no lo sabe…
             self._doubt(task, f"no se pudo buscar en {task.serial}: {type(e).__name__}: {str(e)[:120]}")
+            return
+        if job_id is None and task.step > 0:
+            # Se cayó lanzando un paso que no es el primero: los anteriores ya
+            # se hicieron en ese robot, así que no vuelve a la cola; se lanza
+            # ese paso, que seguro que no llegó.
+            task.status, task.waiting, task.retry_at = ASSIGNED, "", 0.0
+            self.tasks.save(task)
+            log.warning("[fleet] fleet/order %s: el FM se reinició antes de que %s recibiera el paso %d; "
+                        "se lanza ahora", task.order_id, task.serial, task.step + 1)
+            if self._readopt(task):
+                self._respond(task.order_id, task.update_id, ASSIGNED, assignedSerial=task.serial,
+                              description=f"asignado a {task.serial} (comprobado tras reiniciar el FM)")
             return
         if job_id is None:
             serial = task.serial
@@ -553,7 +631,7 @@ class Dispatcher:
         robot = self.robots.get(task.serial) if task and task.serial else None
         active = robot.orders.active if robot else None
         if task is not None and task.status == ASSIGNED and not (
-                active is not None and active.alive and active.job_id == task.job_id):
+                active is not None and active.alive and active.tag == task.tag):
             task = None                       # ya terminó en el robot; `tick` la cerrará
         if task is None or not task.alive:
             why = (f"la order '{order_id}' no está en la cola ni en curso" if isinstance(order_id, str)
@@ -613,7 +691,7 @@ class Dispatcher:
         no queda libre, otra de la lista (decisión 211); si no queda ninguna,
         se rechaza (no hay cola por robot). None = no pide herramienta. En
         `fleet/order` lo mira el asignador."""
-        tools = robot.tool_options(pick_action(order, robot.orders.done_action_ids(order)))
+        tools = robot.tool_options(order_steps(order, robot.orders.done_action_ids(order)))
         if not tools:
             return None
         tool, problem = pick_tool(tools, robot.known_tool, robot.cfg.tool_changer,
@@ -625,7 +703,7 @@ class Dispatcher:
     def _tool_of(self, task: Task) -> str | None:
         """Las que pide la tarea, como en la order (`dh` o `dh,vgc10`)."""
         try:
-            tools = needed_tools(pick_action(task.order), self.cfg.actions, self.cfg.tools)
+            tools = order_tools(order_steps(task.order), self.cfg.actions, self.cfg.tools)
         except OrderRejected:
             return None
         return tools_label(tools) if tools else None

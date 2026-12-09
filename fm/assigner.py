@@ -56,13 +56,15 @@ class AssignResult:
         return self.serial is not None
 
 
-def assign(action_type: str, snapshots: dict[str, RobotSnapshot], cfg: FleetConfig,
+def assign(action_type: str | Collection[str], snapshots: dict[str, RobotSnapshot], cfg: FleetConfig,
            tool: str | Collection[str] | None = None,
            stock: Mapping[str, tuple[int | None, list[str]]] = {}) -> AssignResult:
-    """`tool`: la herramienta o herramientas con que vale la order
-    (`fm.tools.needed_tools`), o None. `stock`: `(count, holders)` de cada
-    una en el soporte (decisión 196; `fm.tools.tool_holders`); sin entrada o
-    con `count` None = no se cuenta."""
+    """`action_type`: el de la order, o los de sus pasos (decisión 218): el
+    robot tiene que soportarlos todos. `tool`: la herramienta o herramientas
+    con que vale la order (`fm.tools.order_tools`), o None. `stock`:
+    `(count, holders)` de cada una en el soporte (decisión 196;
+    `fm.tools.tool_holders`); sin entrada o con `count` None = no se cuenta."""
+    types = [action_type] if isinstance(action_type, str) else list(dict.fromkeys(action_type))
     tools = [tool] if isinstance(tool, str) else list(tool or [])
     rejections: dict[str, str] = {}
     candidates: list[RobotSnapshot] = []
@@ -70,8 +72,9 @@ def assign(action_type: str, snapshots: dict[str, RobotSnapshot], cfg: FleetConf
     for serial in sorted(snapshots):
         s = snapshots[serial]
         rcfg = cfg.robots.get(serial)
-        if rcfg is None or action_type not in rcfg.action_types:
-            rejections[serial] = f"no soporta '{action_type}'"
+        missing = [t for t in types if rcfg is None or t not in rcfg.action_types]
+        if missing:
+            rejections[serial] = f"no soporta '{missing[0]}'"
         elif tools and tool_problem(tools, s.tool, rcfg.tool_changer):
             rejections[serial] = tool_problem(tools, s.tool, rcfg.tool_changer)
         elif not s.available:
