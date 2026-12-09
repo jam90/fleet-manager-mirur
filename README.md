@@ -468,8 +468,8 @@ header con la misma función que el servicio.
 | `read_status.py <serial> [--raw]` | `GET /status` + resumen |
 | `list_missions.py <serial> [--all]` | missions del grupo (con `input_name`s de las de `fleet.yaml`) y positions |
 | `run_mission.py <serial> <mission> [k=v…]` | encola una mission por REST y la sigue hasta terminar (**mueve el robot**) |
-| `send_order.py <serial> <actionType> [k=v…]` | publica `<serial>/order` y muestra el `state` resultante |
-| `send_fleet_order.py <actionType> [k=v…]` | publica `fleet/order` y espera `order_response`; si queda `QUEUED`, sigue esperando a `ASSIGNED` (`--wait`, 120 s) |
+| `send_order.py <serial> <actionType> [k=v…] [--then <actionType> [k=v…]]…` | publica `<serial>/order` y muestra el `state` resultante; con `--then`, un nodo por paso |
+| `send_fleet_order.py <actionType> [k=v…] [--then <actionType> [k=v…]]…` | publica `fleet/order` y espera `order_response`; si queda `QUEUED`, sigue esperando a `ASSIGNED` (`--wait`, 120 s); con `--then`, una order de varios nodos (un paso cada uno) |
 | `send_instant_action.py <serial> <actionType>…` | publica `instantActions` y muestra `instantActionStates` (**`stopPause` mueve el robot**) |
 | `read_vda_state.py [serial]` | resume `state`/`connection` por línea y valida contra el schema |
 | `mission_durations.py <serial> [--last N]` | solo lectura: duración real de cada action en la historia del robot y `expected_s` propuesto |

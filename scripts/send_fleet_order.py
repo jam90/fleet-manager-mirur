@@ -6,30 +6,34 @@ Si todos los robots están ocupados la order queda en la cola del FM
 `--wait` segundos (por defecto 120; Ctrl-C para dejar de esperar: la order
 sigue en la cola).
 
-Uso: send_fleet_order.py <actionType> [key=value ...] [--order-id X] [--update-id N] [--wait S]
+Uso: send_fleet_order.py <actionType> [key=value ...] [--then <actionType> [key=value ...]]...
+                           [--order-id X] [--update-id N] [--wait S]
+
+Con `--then`, una order de varios nodos (un paso cada uno, decisión 218):
+el FM la da a un robot que pueda hacerlos todos y los lanza en orden.
 """
 from __future__ import annotations
 
 import sys
 
 from _common import load, setup_logging
-from _mqtt import build_order, connect, parse_kv, publish, wait_for
+from _mqtt import build_order_steps, connect, parse_cli, parse_kv, publish, wait_for
 from fm.vda5050.header import topic
 
 
 def main() -> None:
     setup_logging()
-    argv = sys.argv[1:]
-    order_id = argv[argv.index("--order-id") + 1] if "--order-id" in argv else None
-    update_id = int(argv[argv.index("--update-id") + 1]) if "--update-id" in argv else 0
-    wait_s = float(argv[argv.index("--wait") + 1]) if "--wait" in argv else 120.0
-    pos = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i > 0 and argv[i - 1].startswith("--"))]
-    if len(pos) < 1:
+    opts, segments = parse_cli(sys.argv[1:], ("--order-id", "--update-id", "--wait"))
+    order_id = opts.get("--order-id")
+    update_id = int(opts.get("--update-id") or 0)
+    wait_s = float(opts.get("--wait") or 120.0)
+    if any(not seg for seg in segments):
         print(__doc__); sys.exit(2)
-    action_type, *kv = pos
+    steps = [(seg[0], parse_kv(seg[1:])) for seg in segments]
+    action_type = "+".join(a for a, _ in steps)
     cfg = load()
     man = cfg.mqtt.fleet_manufacturer
-    order = build_order(man, "fleet", action_type, parse_kv(kv), order_id or f"fleet-{__import__('uuid').uuid4().hex[:8]}", update_id)
+    order = build_order_steps(man, "fleet", steps, order_id or f"fleet-{__import__('uuid').uuid4().hex[:8]}", update_id)
 
     c = connect(cfg)
     c.subscribe(topic(man, "fleet", "order_response"), 1)

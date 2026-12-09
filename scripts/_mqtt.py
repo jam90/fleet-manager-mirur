@@ -17,15 +17,47 @@ _counter = HeaderCounter()
 def build_order(manufacturer: str, serial: str, action_type: str, params: dict,
                 order_id: str | None = None, update_id: int = 0, node_id: str = "N0") -> dict:
     """Order VDA de un nodo lógico con una action (formato del brief §5.4)."""
+    order = build_order_steps(manufacturer, serial, [(action_type, params)], order_id, update_id)
+    order["nodes"][0]["nodeId"] = node_id
+    return order
+
+
+def build_order_steps(manufacturer: str, serial: str, steps: list[tuple[str, dict]],
+                      order_id: str | None = None, update_id: int = 0) -> dict:
+    """Order VDA con un nodo por paso (decisión 218): el FM los ejecuta en
+    orden y en el mismo robot. VDA pide n-1 edges entre n nodos, con los
+    `sequenceId` intercalados (nodos pares, edges impares); el MiR no navega
+    por ellos, pero sin ellos la order no es válida."""
+    nodes = [{"nodeId": f"N{i}", "sequenceId": 2 * i, "released": True,
+              "actions": [{"actionType": a, "actionId": f"act-{i + 1}", "blockingType": "HARD",
+                           "actionParameters": [{"key": k, "value": v} for k, v in p.items()]}]}
+             for i, (a, p) in enumerate(steps)]
+    edges = [{"edgeId": f"E{i}", "sequenceId": 2 * i + 1, "released": True,
+              "startNodeId": f"N{i}", "endNodeId": f"N{i + 1}", "actions": []}
+             for i in range(len(steps) - 1)]
     return {
         **make_header(_counter, manufacturer, serial, "order"),
         "orderId": order_id or f"{serial}-{uuid.uuid4().hex[:8]}",
         "orderUpdateId": update_id,
-        "nodes": [{"nodeId": node_id, "sequenceId": 0, "released": True,
-                   "actions": [{"actionType": action_type, "actionId": "act-1", "blockingType": "HARD",
-                                "actionParameters": [{"key": k, "value": v} for k, v in params.items()]}]}],
-        "edges": [],
+        "nodes": nodes,
+        "edges": edges,
     }
+
+
+def parse_cli(argv: list[str], value_flags: tuple[str, ...]) -> tuple[dict, list[list[str]]]:
+    """Separa las opciones `--x valor` de los argumentos posicionales, y
+    estos en pasos por `--then`: `a k=v --then b k=v` → [[a, k=v], [b, k=v]]."""
+    opts: dict = {}
+    segments: list[list[str]] = [[]]
+    it = iter(argv)
+    for a in it:
+        if a == "--then":
+            segments.append([])
+        elif a in value_flags:
+            opts[a] = next(it, None)
+        else:
+            segments[-1].append(a)
+    return opts, segments
 
 
 def parse_kv(items: list[str]) -> dict:

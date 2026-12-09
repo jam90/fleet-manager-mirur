@@ -4556,8 +4556,26 @@ de `sequenceId`, en el mismo robot. Cómo queda:
   unidos con `+` (`cogerv2+entregar`), para la cola y la web.
 
 Sin cambios: la API REST del FM y «Nueva tarea» siguen mandando un nodo.
-Falta probarlo con mir-1: una order de dos `cogerv2` y otra action, enviada
-a mano.
+
+**Probado con mir-1 el mismo día** (FM real arrancado a las 10:36, con el
+código de la 2a; brazo simulado con `prueba_estado = 2`). Para mandarlo a
+mano, `send_fleet_order.py` y `send_order.py` aceptan pasos separados por
+`--then` (un nodo por paso, con sus edges; `scripts/_mqtt.py`,
+`build_order_steps`).
+
+- `prueba-2a-2`: `cogerv2` en `Paletizado`, `Deshecho` y `Montaje` y luego
+  `ir_a_espera`. Un solo `ASSIGNED`; en la cola del MiR, cuatro entradas
+  (1788–1791) posteadas de una en una, cada una ~1 s después de acabar la
+  anterior, con la etiqueta de la tarea y `#1`, `#2`, `#3` en las
+  siguientes, y los parámetros de cada paso. `actionStates` con los cuatro
+  pasos (`WAITING` → `RUNNING` → `FINISHED`). Entre pasos no se colaron la
+  vuelta a la espera ni la carga. Tarea `FINISHED` con `step 3`, unos
+  2 min en total.
+- `prueba-2a-1` (sin querer, el caso de fallo): la segunda parada, `H2D2`,
+  no era alcanzable; el MiR abortó con `Movement timed out` (bloqueado
+  30 s), el FM marcó el paso `FAILED` y el tercero `FAILED` sin postearlo;
+  tarea `FAILED` con `step 1` y el motivo del MiR. mir-1 se quedó en Error
+  (`MIR_10101`) hasta el reset, como con la decisión 222.
 
 ## Pendiente (a 2026-10-29)
 
@@ -4635,11 +4653,10 @@ las del FM son placeholders y no hay tiempos que medir.
     (FM hasta `b84bacc`). Hecho hoy: `cogerv2` en mir-1 con el brazo simulado
     (`prueba_estado`), probada con el robot (decisión 222: fallo del brazo →
     robot en Error hasta `clearErrors`); positions de parámetro solo del mapa
-    activo (221, probada); orders con varios nodos (218, fase 2a, solo
-    tests). Siguiente: probar la 2a con mir-1 (una order de dos `cogerv2` y
-    otro paso, por MQTT) y después la 2b (action con confirmación, 220).
-    mir-2 está en el mapa `suberri` (no recibe orders con el site de la
-    flota). Sin commitear en `mirur-instalacion`: el borrador
+    activo (221, probada); orders con varios nodos (218, fase 2a), probada
+    con mir-1 (tres `cogerv2` y `ir_a_espera`; y un paso que falla corta la
+    order). Siguiente: la 2b (action con confirmación, 220). mir-2 vuelve a
+    estar en `suberri_mirur`. Sin commitear en `mirur-instalacion`: el borrador
     `prueba-pregunta` (`-013`), como antes.
 - **Estado al cerrar (2026-11-25):** commiteado y subido en los dos repos
     hasta `7bd57a2` (FM); sin commitear, solo esta nota de cierre y el
@@ -4723,8 +4740,8 @@ las del FM son placeholders y no hay tiempos que medir.
 - **#46** **Recogida de pedidos con brazo** (2026-12-04, decisiones 217–220,
     `../docs/plan-almacen.md`). Hecho el 2026-12-09: `cogerv2` en mir-1
     con el brazo simulado (fase 1 sin UR), decimales en los registros del
-    MiR (fase 0, lado MiR) y orders con varios nodos (fase 2a, sin probar
-    con robot). Falta: 2b (action con confirmación, decisión 220), el módulo
+    MiR (fase 0, lado MiR) y orders con varios nodos (fase 2a, probada
+    con mir-1). Falta: 2b (action con confirmación, decisión 220), el módulo
     `clientes/almacen/` (fase 3), el programa del UR y su lado de los
     registros.
     Por pensar: la integración visual de la web del FM con el módulo (cómo

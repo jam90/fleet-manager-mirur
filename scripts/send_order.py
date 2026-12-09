@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Publica una order VDA dirigida a UN robot: vda5050/v3/MiR/<serial>/order.
 
-Uso: send_order.py <serial> <actionType> [key=value ...] [--order-id X] [--update-id N]
+Uso: send_order.py <serial> <actionType> [key=value ...] [--then <actionType> [key=value ...]]...
+                     [--order-id X] [--update-id N]
+Con `--then`, una order de varios nodos (un paso cada uno, decisión 218).
 Luego observa el `state` del robot unos segundos.
 """
 from __future__ import annotations
@@ -9,22 +11,24 @@ from __future__ import annotations
 import sys
 
 from _common import load, manufacturer_for, setup_logging
-from _mqtt import build_order, connect, parse_kv, publish, wait_for
+from _mqtt import build_order_steps, connect, parse_cli, parse_kv, publish, wait_for
 from fm.vda5050.header import topic
 
 
 def main() -> None:
     setup_logging()
-    argv = sys.argv[1:]
-    order_id = argv[argv.index("--order-id") + 1] if "--order-id" in argv else None
-    update_id = int(argv[argv.index("--update-id") + 1]) if "--update-id" in argv else 0
-    pos = [a for i, a in enumerate(argv) if not a.startswith("--") and not (i > 0 and argv[i - 1].startswith("--"))]
-    if len(pos) < 2:
+    opts, segments = parse_cli(sys.argv[1:], ("--order-id", "--update-id"))
+    order_id = opts.get("--order-id")
+    update_id = int(opts.get("--update-id") or 0)
+    if len(segments[0]) < 2 or any(not seg for seg in segments):
         print(__doc__); sys.exit(2)
-    serial, action_type, *kv = pos
+    serial, *first = segments[0]
+    segments[0] = first
+    steps = [(seg[0], parse_kv(seg[1:])) for seg in segments]
+    action_type = "+".join(a for a, _ in steps)
     cfg = load()
     man = manufacturer_for(cfg, serial)
-    order = build_order(man, serial, action_type, parse_kv(kv), order_id, update_id)
+    order = build_order_steps(man, serial, steps, order_id, update_id)
 
     c = connect(cfg)
     publish(c, topic(man, serial, "order"), order)

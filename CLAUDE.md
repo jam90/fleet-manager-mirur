@@ -853,7 +853,7 @@ Todos leen `.env` y `config/fleet.yaml`; todos aceptan `<serial>` como argumento
 - `read_status.py <serial>` — `GET /status` crudo + resumen.
 - `list_missions.py <serial>` — missions (nombre, GUID, `input_name`s) y positions.
 - `send_order.py <serial> <actionType> key=value…` — publica `<serial>/order`.
-- `send_fleet_order.py <actionType> key=value…` — publica `fleet/order` y espera `order_response`.
+- `send_fleet_order.py <actionType> key=value… [--then <actionType> key=value…]` — publica `fleet/order` (con `--then`, varios nodos) y espera `order_response`.
 - `send_instant_action.py <serial> <actionType>` — publica `instantActions`.
 - `read_vda_state.py [serial]` — `mosquitto_sub` en Python con resumen por línea.
 - `test_assigner.py` — escenarios offline del asignador (también como pytest).
