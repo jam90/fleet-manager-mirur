@@ -34,7 +34,7 @@ from pathlib import Path
 
 from _common import CATALOG, client_for, load, robot_or_exit
 
-from fm.adapters.mir.sync import AUTO_CHILD_TYPES, FACTORY, GUIDISH, parse_std, std_guid  # noqa: E402
+from fm.adapters.mir.sync import AUTO_CHILD_TYPES, FACTORY, GUIDISH, parse_std, std_guid, tree_actions  # noqa: E402
 
 # Cabeceras de audio → extensión del fichero del catálogo.
 AUDIO_MAGIC = {b"RIFF": "wav", b"ID3": "mp3", b"\xff\xfb": "mp3", b"OggS": "ogg"}
@@ -136,9 +136,8 @@ def capture_missions(a: argparse.Namespace) -> None:
         if g in missions:
             continue
         m = c._req("GET", f"missions/{g}")
-        acts = sorted((c._req("GET", f"missions/{g}/actions/{x['guid']}")
-                       for x in c._req("GET", f"missions/{g}/actions")),
-                      key=lambda x: x["priority"])
+        acts = [c._req("GET", f"missions/{g}/actions/{x['guid']}")
+                for x in c._req("GET", f"missions/{g}/actions")]
         missions[g] = (m, acts)
         for x in acts:
             if x["action_type"] == "load_mission":
@@ -171,16 +170,11 @@ def capture_missions(a: argparse.Namespace) -> None:
     for g, (m, acts) in missions.items():
         # scope_reference apunta al GUID de un PARÁMETRO de la action contenedora
         # (try/catch, if…). Como esos GUIDs los pone el MiR, se guarda como
-        # (priority de la contenedora, id del parámetro) — decisión 78.
-        param_owner = {p["guid"]: (x["priority"], p["id"])
-                       for x in acts for p in x["parameters"]}
+        # (posición de la contenedora en la lista, id del parámetro), en orden
+        # de árbol: decisiones 78 y 229 (`sync.tree_actions`).
         actions = []
-        for x in acts:
-            where = f"{m['name']!r} action {x['priority']} ({x['action_type']})"
-            scope = None
-            if x["scope_reference"]:
-                prio, pid = param_owner[x["scope_reference"]]
-                scope = {"action": prio, "parameter": pid}
+        for i, (x, scope) in enumerate(tree_actions(acts), start=1):
+            where = f"{m['name']!r} action {i} ({x['action_type']})"
             actions.append({
                 "priority": x["priority"],
                 "action_type": x["action_type"],

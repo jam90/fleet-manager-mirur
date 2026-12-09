@@ -76,7 +76,7 @@ from typing import Iterable, Mapping
 
 from fm.adapters.mir.client import MirApiError
 from fm.adapters.mir.remove import retired, usage_blockers
-from fm.adapters.mir.sync import (AUTO_CHILD_TYPES, FACTORY, FOLDERS, GUIDISH, Catalog, is_std,
+from fm.adapters.mir.sync import (AUTO_CHILD_TYPES, FACTORY, FOLDERS, GUIDISH, LOAD_ONLY, Catalog, is_std,
                                   mission_group_body, n_actions, normalized_actions, normalized_zone, parse_std,
                                   std_guid)
 
@@ -159,6 +159,9 @@ def robot_std_guids(client, kind: str, map_guid: str | None = None) -> set[str]:
 def write_doc(catalog_dir: Path, kind: str, doc: dict) -> None:
     out = Path(catalog_dir) / FOLDERS[kind]
     out.mkdir(parents=True, exist_ok=True)
+    # Lo que `Catalog.load` calcula al leer (`_actions_error`) no se guarda:
+    # una captura copia el documento anterior y lo arrastraría (decisión 229).
+    doc = {k: v for k, v in doc.items() if k not in LOAD_ONLY}
     (out / f"{doc['guid']}.json").write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n",
                                              encoding="utf-8")
 
@@ -791,7 +794,7 @@ def _capture_mission(sync, cat: Catalog, old: dict, source: str | None = None,
              if translate_known and d.get("_origen", {}).get("robot") == sync.serial and d["_origen"].get("guid")}
     errors = []
     actions = normalized_actions(c, guid)
-    for a in actions:
+    for i, a in enumerate(actions, start=1):
         for p in a["parameters"]:
             v = p["value"]
             if not isinstance(v, str) or len(v) != 36 or v.startswith(FACTORY):
@@ -804,7 +807,7 @@ def _capture_mission(sync, cat: Catalog, old: dict, source: str | None = None,
             elif v in known:
                 p["value"] = known[v]
             elif GUIDISH.match(v):            # GUID propio del robot
-                errors.append(f"la acción {a['priority']} ({a['action_type']}) usa {v}, que no está en el "
+                errors.append(f"la acción {i} ({a['action_type']}) usa {v}, que no está en el "
                               "catálogo (créalo desde aquí o captúralo con scripts/catalog_capture.py)")
     if errors:
         raise CreateError(f"no se captura {old['name']!r}: " + "; ".join(errors))

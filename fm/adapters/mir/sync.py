@@ -33,6 +33,13 @@ entrada de un marcador o cargador, el docking offset y las actions de una
 mission los crea el MiR con sus propios GUIDs; se localizan por su padre.
 Lo mismo las actions de una zona y sus parámetros: en el catálogo van sin
 GUID.
+
+Las actions de una mission van en **orden de árbol** (cada contenedora
+antes de las de dentro) y una action anidada dice dónde está con
+`scope: {"index": i, "parameter": p}`: la posición `i` de la contenedora en
+la lista y el parámetro (`true`, `content`, `try`…) del que cuelga. No con
+su `priority`: el MiR la numera dentro de cada bloque (las de dentro de un
+`loop` vuelven a empezar), así que se repite (decisión 229).
 """
 from __future__ import annotations
 
@@ -65,6 +72,9 @@ OFFSET_FIELDS = ("x_offset", "y_offset", "orientation_offset")
 # Lo que se compara y se escribe de una zona (decisión 124). `type_id` no se
 # puede cambiar con PUT (el MiR lo ignora, probado en mir-2 el 2026-10-29).
 ZONE_FIELDS = ("name", "type_id", "shape_type", "stroke_width", "direction", "polygon", "actions")
+
+# Campos que `Catalog.load` añade al leer y que no se escriben en disco.
+LOAD_ONLY = ("_actions_error",)
 
 # tipo del GUID → carpeta del catálogo. El orden es el de despliegue.
 FOLDERS = {
@@ -139,6 +149,15 @@ class Catalog:
         for folder in FOLDERS.values():
             for f in sorted((cat.root / folder).glob("*.json")):
                 d = json.loads(f.read_text(encoding="utf-8"))
+                for k in LOAD_ONLY:           # se recalcula siempre; no debería estar en disco
+                    d.pop(k, None)
+                if folder == "missions" and d.get("actions"):
+                    try:
+                        d["actions"] = upgrade_actions(d["actions"])
+                    except ValueError as e:
+                        # Se carga igual (se ve en la web), pero no se despliega.
+                        d["_actions_error"] = f"{e}: vuelve a capturarla"
+                        log.warning("catálogo: %s (%s): %s", d.get("name"), d["guid"], d["_actions_error"])
                 (cat.drafts if d.get("borrador") else cat.items)[d["guid"]] = d
         return cat
 
@@ -288,20 +307,77 @@ class RobotView:
         return next((p for p in self.positions.values() if p.get("parent_id") == parent), None)
 
 
+def tree_actions(acts: list[dict]) -> list[tuple[dict, dict | None]]:
+    """Actions del robot (con GUID y `scope_reference`) en orden de árbol, cada
+    una con su `scope` del catálogo (`{"index", "parameter"}` o None).
+
+    El MiR numera la `priority` dentro de cada bloque: las de un `loop` o un
+    `if` empiezan otra vez (visto con `cogerv2`, 2026-12-09). Por eso se
+    ordena por bloque: las de primer nivel por priority y, tras cada una, las
+    de cada parámetro suyo, por priority, recursivamente. Así la contenedora
+    va siempre antes que sus hijas, que es el orden en que hay que crearlas."""
+    owner = {p["guid"]: (x["guid"], p["id"]) for x in acts for p in x["parameters"]}
+    children: dict[tuple[str, str] | None, list[dict]] = {}
+    for x in acts:
+        children.setdefault(owner.get(x["scope_reference"]) if x["scope_reference"] else None, []).append(x)
+    out: list[dict] = []
+
+    def visit(key) -> None:
+        for x in sorted(children.get(key, []), key=lambda a: a["priority"]):
+            out.append(x)
+            for p in x["parameters"]:
+                visit((x["guid"], p["id"]))
+    visit(None)
+    # Una que apunta a un parámetro que no existe (no debería pasar): al final,
+    # para que no se pierda y la comparación con el catálogo la vea distinta.
+    seen = {x["guid"] for x in out}
+    out += sorted((x for x in acts if x["guid"] not in seen), key=lambda a: a["priority"])
+    index = {x["guid"]: i for i, x in enumerate(out)}
+    result = []
+    for x in out:
+        own = owner.get(x["scope_reference"]) if x["scope_reference"] else None
+        result.append((x, {"index": index[own[0]], "parameter": own[1]} if own else None))
+    return result
+
+
 def normalized_actions(client: MirClient, mission_guid: str) -> list[dict]:
     """Actions de una mission del robot con el formato del catálogo: en orden
-    de priority, sin GUIDs, y el anidamiento como (priority, parámetro)."""
-    acts = sorted((client._req("GET", f"missions/{mission_guid}/actions/{x['guid']}")
-                   for x in client._req("GET", f"missions/{mission_guid}/actions")),
-                  key=lambda x: x["priority"])
-    owner = {p["guid"]: (x["priority"], p["id"]) for x in acts for p in x["parameters"]}
-    return [{"priority": x["priority"], "action_type": x["action_type"],
-             "scope": ({"action": owner[x["scope_reference"]][0],
-                        "parameter": owner[x["scope_reference"]][1]}
-                       if x["scope_reference"] else None),
+    de árbol, sin GUIDs, y el anidamiento como (posición de la contenedora,
+    parámetro); ver `tree_actions`."""
+    acts = [client._req("GET", f"missions/{mission_guid}/actions/{x['guid']}")
+            for x in client._req("GET", f"missions/{mission_guid}/actions")]
+    return [{"priority": x["priority"], "action_type": x["action_type"], "scope": scope,
              "parameters": [{"id": p["id"], "value": p["value"], "input_name": p["input_name"]}
                             for p in x["parameters"]]}
-            for x in acts]
+            for x, scope in tree_actions(acts)]
+
+
+def upgrade_actions(actions: list[dict]) -> list[dict]:
+    """Actions del catálogo en el formato de antes del 2026-12-09
+    (`scope: {"action": <priority de la contenedora>}`, en orden de
+    priority) → formato actual. Solo vale si cada contenedora tiene una
+    priority que no se repite; si no, no se sabe de cuál cuelga cada una y
+    lanza ValueError. Sin anidamiento, o ya en el formato nuevo, no cambia."""
+    if not any(a.get("scope") and "action" in a["scope"] for a in actions):
+        return actions
+    by_prio: dict[int, list[int]] = {}
+    for i, a in enumerate(actions):
+        by_prio.setdefault(a["priority"], []).append(i)
+    # Se reconstruye la forma del robot (GUIDs inventados) y se ordena igual.
+    fake = []
+    for i, a in enumerate(actions):
+        ref = None
+        if a.get("scope"):
+            owners = by_prio.get(a["scope"]["action"], [])
+            if len(owners) != 1:
+                raise ValueError(f"actions capturadas con el formato antiguo y priority {a['scope']['action']} "
+                                 "repetida: no se sabe de qué bloque cuelga cada una")
+            ref = f"{owners[0]}/{a['scope']['parameter']}"
+        fake.append({**a, "guid": str(i), "scope_reference": ref,
+                     "parameters": [{**p, "guid": f"{i}/{p['id']}"} for p in a["parameters"]]})
+    return [{"priority": x["priority"], "action_type": x["action_type"], "scope": scope,
+             "parameters": [{k: v for k, v in p.items() if k != "guid"} for p in x["parameters"]]}
+            for x, scope in tree_actions(fake)]
 
 
 def zone_label(type_id: int) -> str:
@@ -548,8 +624,11 @@ def apply(client: MirClient, cat: Catalog, ops: list[Op], progress: Progress = l
         try:
             _apply_one(client, cat, op)
             op.status = "hecho"
-        except (MirApiError, OSError, RuntimeError) as e:
-            op.status, op.detail = "error", str(e)
+        except Exception as e:      # noqa: BLE001 — cualquier fallo tiene que verse como «error»
+            # Antes solo se recogían los de red y RuntimeError: un KeyError
+            # cortaba el despliegue sin decir en qué recurso (decisión 229).
+            op.status = "error"
+            op.detail = str(e) if isinstance(e, (MirApiError, OSError, RuntimeError)) else f"{type(e).__name__}: {e}"
             failed.add(op.guid)
         progress(op)
     return ops
@@ -626,6 +705,9 @@ def _apply_one(client: MirClient, cat: Catalog, op: Op) -> None:
     elif op.kind == "missiongrp":
         client._req("POST", "mission_groups", json=mission_group_body(d))
     elif op.kind == "mission":
+        if d.get("_actions_error"):
+            # Antes de borrar nada: si no, sustituir dejaría el robot sin ella.
+            raise RuntimeError(d["_actions_error"])
         if op.verb == "sustituir":
             # El MiR no deja cambiar el GUID ni reemplazar las actions de golpe:
             # se borra y se crea igual que una nueva. Si la creación falla, el
@@ -634,16 +716,21 @@ def _apply_one(client: MirClient, cat: Catalog, op: Op) -> None:
         client._req("POST", "missions", json={k: d[k] for k in
                                               ("guid", "name", "description", "group_id", "session_id", "hidden")})
         # El anidamiento apunta al GUID de un parámetro de la action contenedora,
-        # que pone el MiR al crearla: se lee y se usa en las de dentro.
+        # que pone el MiR al crearla: se lee y se usa en las de dentro. La
+        # contenedora va antes en la lista (orden de árbol, `tree_actions`).
         param_guid: dict[tuple[int, str], str] = {}
-        for a in d["actions"]:
+        for i, a in enumerate(d["actions"]):
             body = {"action_type": a["action_type"], "priority": a["priority"],
                     "parameters": a["parameters"]}
             if a["scope"]:
-                body["scope_reference"] = param_guid[(a["scope"]["action"], a["scope"]["parameter"])]
+                ref = (a["scope"]["index"], a["scope"]["parameter"])
+                if ref not in param_guid:
+                    raise RuntimeError(f"la acción {i + 1} ({a['action_type']}) cuelga de un bloque que no "
+                                       f"está antes en la lista ({ref}): vuelve a capturarla")
+                body["scope_reference"] = param_guid[ref]
             resp = client._req("POST", f"missions/{g}/actions", json=body)
             for p in client._req("GET", f"missions/{g}/actions/{resp['guid']}")["parameters"]:
-                param_guid[(a["priority"], p["id"])] = p["guid"]
+                param_guid[(i, p["id"])] = p["guid"]
         if normalized_actions(client, g) != d["actions"]:
             raise RuntimeError("creada, pero al releerla no coincide con el catálogo")
 

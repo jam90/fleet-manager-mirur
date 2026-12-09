@@ -505,3 +505,116 @@ def test_sustituir_un_mapa_lo_corrige_en_su_sitio(cat):
     mir.db["maps"][MAP]["session_id"] = "otro-site"
     op = next(o for o in plan(cat, fetch_view(mir, cat, guids), guids, "mir-2", replace=[MAP]) if o.guid == MAP)
     assert (op.verb, op.replaceable) == ("distinta", False)
+
+
+# --- Anidamiento con priority repetida (decisión 229) -------------------------
+# El MiR numera la priority dentro de cada bloque: en `cogerv2` las de dentro
+# del `loop` vuelven a empezar en 57, como las de primer nivel.
+
+def _param(pid, value=""):
+    return {"id": pid, "value": value, "input_name": None}
+
+
+def _wait(prio, scope=None):
+    return {"priority": prio, "action_type": "wait", "scope": scope, "parameters": [_param("time", f"00:00:0{prio % 10}")]}
+
+
+def _cogerv2_like():
+    """Como `cogerv2`: primer nivel 57, 58, 59; un loop (59) con un if (57) y
+    un wait (58) dentro; el if con un wait (57) en su rama `true`."""
+    return [
+        _wait(57),
+        _wait(58),
+        {"priority": 59, "action_type": "loop", "scope": None, "parameters": [_param("iterations", 3), _param("content")]},
+        {"priority": 57, "action_type": "if", "scope": {"index": 2, "parameter": "content"},
+         "parameters": [_param("register", "6"), _param("true"), _param("false")]},
+        _wait(57, {"index": 3, "parameter": "true"}),
+        _wait(58, {"index": 2, "parameter": "content"}),
+    ]
+
+
+def test_mission_con_priority_repetida_se_despliega_y_relee_igual(tmp_path):
+    from fm.adapters.mir.sync import normalized_actions
+    cat = write_catalog(tmp_path)
+    doc = dict(cat.items[M_SUB], actions=_cogerv2_like())
+    (tmp_path / "missions" / f"{M_SUB}.json").write_text(json.dumps(doc))
+    cat = Catalog.load(tmp_path)
+    assert cat.items[M_SUB]["actions"] == _cogerv2_like()        # formato nuevo: se lee tal cual
+    mir = FakeMir()
+    guids = cat.closure([M_SUB])
+    ops = apply(mir, cat, plan(cat, fetch_view(mir, cat, guids), guids, "mir-1"))
+    assert {o.status for o in ops} == {"hecho"}, [(o.name, o.status, o.detail) for o in ops]
+    acts = [a for a in mir.db["actions"].values() if a["mission_id"] == M_SUB]
+    assert len(acts) == 6
+    loop = next(a for a in acts if a["action_type"] == "loop")
+    content = next(p["guid"] for p in loop["parameters"] if p["id"] == "content")
+    assert sorted(a["priority"] for a in acts if a["scope_reference"] == content) == [57, 58]
+    assert normalized_actions(mir, M_SUB) == cat.items[M_SUB]["actions"]
+    assert {o.verb for o in plan(cat, fetch_view(mir, cat, guids), guids, "mir-1")} == {"igual"}
+
+
+def test_formato_antiguo_sin_repetidas_se_convierte():
+    from fm.adapters.mir.sync import upgrade_actions
+    old = [   # como se capturaba antes: por priority, y la contenedora por su priority
+        {"priority": 1, "action_type": "try_catch", "scope": None, "parameters": [_param("try"), _param("catch")]},
+        _wait(2, {"action": 4, "parameter": "content"}),
+        _wait(3, {"action": 1, "parameter": "catch"}),
+        {"priority": 4, "action_type": "loop", "scope": {"action": 1, "parameter": "try"},
+         "parameters": [_param("content")]},
+    ]
+    new = upgrade_actions(old)
+    assert [(a["priority"], a["scope"]) for a in new] == [
+        (1, None), (4, {"index": 0, "parameter": "try"}), (2, {"index": 1, "parameter": "content"}),
+        (3, {"index": 0, "parameter": "catch"})]
+    assert upgrade_actions(new) == new
+    assert upgrade_actions([_wait(1), _wait(2)]) == [_wait(1), _wait(2)]     # sin anidar: igual
+
+
+def test_formato_antiguo_ambiguo_no_se_despliega_ni_borra_la_del_robot(tmp_path):
+    cat = write_catalog(tmp_path)
+    mir = FakeMir()
+    guids = cat.closure([M_SUB])
+    apply(mir, cat, plan(cat, fetch_view(mir, cat, guids), guids, "mir-1"))
+    ambigua = [_wait(57), {"priority": 58, "action_type": "loop", "scope": None, "parameters": [_param("content")]},
+               _wait(57, {"action": 58, "parameter": "content"}),
+               {"priority": 57, "action_type": "if", "scope": None, "parameters": [_param("true")]},
+               _wait(58, {"action": 57, "parameter": "true"})]
+    doc = dict(cat.items[M_SUB], actions=ambigua)
+    (tmp_path / "missions" / f"{M_SUB}.json").write_text(json.dumps(doc))
+    cat = Catalog.load(tmp_path)
+    assert "vuelve a capturarla" in cat.items[M_SUB]["_actions_error"]
+    ops = plan(cat, fetch_view(mir, cat, [M_SUB]), [M_SUB], "mir-1", replace=[M_SUB])
+    n = len(mir.writes)
+    apply(mir, cat, ops)
+    assert ops[0].status == "error" and "repetida" in ops[0].detail
+    assert len(mir.writes) == n                                     # no se ha borrado la del robot
+
+
+def test_un_fallo_inesperado_sale_como_error_y_no_corta_el_resto(cat, monkeypatch):
+    import fm.adapters.mir.sync as sync_mod
+    mir = FakeMir()
+    guids = cat.closure([P_NORMAL, P_OTHER])
+    ops = plan(cat, fetch_view(mir, cat, guids), guids, "mir-1")
+    real = sync_mod._apply_one
+
+    def falla_en_a(client, c, op):
+        if op.guid == P_NORMAL:
+            raise KeyError("x")
+        real(client, c, op)
+    monkeypatch.setattr(sync_mod, "_apply_one", falla_en_a)
+    apply(mir, cat, ops)
+    st = {o.guid: (o.status, o.detail) for o in ops}
+    assert st[P_NORMAL] == ("error", "KeyError: 'x'")
+    assert st[P_OTHER][0] == "hecho"
+
+
+def test_la_marca_de_formato_ambiguo_no_se_guarda_ni_sobrevive_a_recapturar(tmp_path):
+    """Una captura copia el documento anterior: la marca calculada al leer
+    no puede acabar en disco (pasó con `cogerv2`, 2026-12-09)."""
+    from fm.adapters.mir.create import write_doc
+    cat = write_catalog(tmp_path)
+    doc = dict(cat.items[M_SUB], actions=_cogerv2_like(), _actions_error="vieja")
+    write_doc(tmp_path, "mission", doc)
+    assert "_actions_error" not in json.loads((tmp_path / "missions" / f"{M_SUB}.json").read_text())
+    (tmp_path / "missions" / f"{M_SUB}.json").write_text(json.dumps(doc))    # y si ya estaba en disco
+    assert "_actions_error" not in Catalog.load(tmp_path).items[M_SUB]
