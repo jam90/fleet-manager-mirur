@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Encaje del módulo almacén</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Idea: un solo esquema por capas, de arriba (persona) abajo (robots); el color marca lo nuevo. */
+:root {
+  --bg: #f4f6f8;
+  --surface: #ffffff;
+  --ink: #1c2530;
+  --muted: #5b6876;
+  --line: #9aa7b4;
+  --accent: #0a7c74;
+  --accent-soft: #e0f3f0;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #12181f; --surface: #1b232d; --ink: #e6ebf0; --muted: #9aa7b4;
+    --line: #5b6876; --accent: #4fcfc3; --accent-soft: #12393a;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12181f; --surface: #1b232d; --ink: #e6ebf0; --muted: #9aa7b4;
+  --line: #5b6876; --accent: #4fcfc3; --accent-soft: #12393a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.5;
+  padding: 32px 20px 56px;
+}
+main { max-width: 1000px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; }
+h1 { font-size: 1.6rem; font-weight: 600; margin: 0; text-wrap: balance; }
+h2 { font-size: 1.05rem; font-weight: 600; margin: 0 0 10px; }
+p { margin: 0; max-width: 68ch; }
+.lead { color: var(--muted); margin-top: 6px; }
+figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.scroll { overflow-x: auto; }
+svg { display: block; width: 100%; min-width: 760px; height: auto; color: var(--ink); font-family: var(--font-body); }
+figcaption { color: var(--muted); font-size: 0.9rem; margin-top: 12px; max-width: 75ch; }
+.legend { display: flex; flex-wrap: wrap; gap: 20px; font-size: 0.9rem; margin-bottom: 12px; }
+.legend span { display: inline-flex; align-items: center; gap: 8px; }
+.sw { width: 26px; height: 16px; border-radius: 4px; border: 1.5px solid var(--line); background: var(--surface); }
+.sw.new { border-color: var(--accent); background: var(--accent-soft); }
+.sw.store { border-style: dashed; }
+ol { margin: 0; padding-left: 1.4em; max-width: 72ch; display: flex; flex-direction: column; gap: 8px; }
+code { font-family: var(--font-mono); font-size: 0.9em; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 28px; }
+ul { margin: 0; padding-left: 1.2em; display: flex; flex-direction: column; gap: 6px; }
+
+/* Piezas del esquema */
+.box { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; }
+.box.new { fill: var(--accent-soft); stroke: var(--accent); }
+.store { fill: var(--surface); stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 6 4; }
+.store.new { fill: var(--accent-soft); stroke: var(--accent); }
+.bus { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+.t { font-size: 15px; font-weight: 600; fill: var(--ink); }
+.s { font-size: 12.5px; fill: var(--muted); }
+.sn { font-size: 12.5px; fill: var(--accent); font-weight: 500; }
+.l { font-size: 12px; fill: var(--ink); }
+.m { font-size: 12px; fill: var(--ink); font-family: var(--font-mono); }
+.a { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.an { stroke: var(--accent); stroke-width: 2; fill: none; }
+.ah { fill: var(--ink); }
+.ahn { fill: var(--accent); }
+.div { stroke: var(--line); stroke-width: 1.5; }
+.num circle { fill: var(--accent); }
+.num text { fill: var(--surface); font-size: 12px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Cómo encaja el módulo almacén con el Fleet Manager</h1>
+    <p class="lead">Propuesta del 4 de diciembre de 2026, antes de escribir código. El módulo almacén es un proceso aparte que habla con el FM por MQTT, como cualquier otro emisor de orders.</p>
+  </header>
+
+  <figure>
+    <div class="legend">
+      <span><i class="sw"></i>Ya existe</span>
+      <span><i class="sw new"></i>Nuevo</span>
+      <span><i class="sw store"></i>Datos en ficheros</span>
+    </div>
+    <div class="scroll">
+    <svg viewBox="0 0 980 890" role="img" aria-label="Esquema por capas: la persona dicta un pedido, la voz lo convierte en datos, el módulo almacén lo traduce a una fleet/order con un nodo por parada, el FM la asigna a un robot y cada parada se ejecuta como una mission que pasa registros al UR.">
+      <defs>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="ah" d="M0,0 L10,5 L0,10 z"/></marker>
+        <marker id="ahn" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="ahn" d="M0,0 L10,5 L0,10 z"/></marker>
+      </defs>
+
+      <!-- Fila A: persona y voz -->
+      <rect class="box" x="40" y="24" width="170" height="70" rx="8"/>
+      <text class="t" x="125" y="54" text-anchor="middle">Persona</text>
+      <text class="s" x="125" y="74" text-anchor="middle">pide de viva voz</text>
+
+      <rect class="box new" x="250" y="24" width="340" height="70" rx="8"/>
+      <text class="t" x="420" y="54" text-anchor="middle">Voz → pedido</text>
+      <text class="s" x="420" y="74" text-anchor="middle">reconoce la frase y la convierte en datos</text>
+
+      <path class="an" d="M210,59 H248" marker-end="url(#ahn)"/>
+      <g class="num"><circle cx="230" cy="38" r="9"/><text x="230" y="42" text-anchor="middle">1</text></g>
+
+      <!-- Voz → módulo -->
+      <path class="an" d="M420,94 V168" marker-end="url(#ahn)"/>
+      <text class="l" x="434" y="128">pedido: destino + líneas {pieza, cantidad}</text>
+      <text class="s" x="434" y="145">por HTTP (a confirmar); también desde su página</text>
+      <g class="num"><circle cx="400" cy="130" r="9"/><text x="400" y="134" text-anchor="middle">2</text></g>
+
+      <!-- Fila B: otros emisores, módulo, datos -->
+      <rect class="box" x="40" y="170" width="170" height="80" rx="8"/>
+      <text class="t" x="125" y="205" text-anchor="middle">Otros emisores</text>
+      <text class="s" x="125" y="225" text-anchor="middle">ERP, MES, web del FM</text>
+
+      <rect class="box new" x="250" y="170" width="340" height="80" rx="8"/>
+      <text class="t" x="420" y="198" text-anchor="middle">Módulo almacén</text>
+      <text class="s" x="420" y="217" text-anchor="middle">proceso aparte, opcional</text>
+      <text class="s" x="420" y="235" text-anchor="middle">busca piezas · ordena paradas · página con «Listo»</text>
+
+      <rect class="store new" x="700" y="170" width="240" height="80" rx="8"/>
+      <text class="t" x="820" y="198" text-anchor="middle">Datos del almacén</text>
+      <text class="s" x="820" y="217" text-anchor="middle">piezas · ubicaciones · destinos</text>
+      <text class="s" x="820" y="235" text-anchor="middle">subprograma y pose del brazo</text>
+
+      <path class="an" d="M700,210 H592" marker-end="url(#ahn)"/>
+      <text class="l" x="646" y="202" text-anchor="middle">consulta</text>
+      <path class="an" d="M820,170 V59 H592" marker-end="url(#ahn)"/>
+      <text class="l" x="706" y="50" text-anchor="middle">nombres de piezas y destinos</text>
+
+      <!-- Bus MQTT -->
+      <rect class="bus" x="40" y="330" width="900" height="44" rx="22"/>
+      <text class="t" x="760" y="357" text-anchor="middle">MQTT · VDA 5050</text>
+
+      <path class="a" d="M125,250 V328" marker-end="url(#ah)"/>
+      <text class="m" x="137" y="294">fleet/order</text>
+
+      <path class="an" d="M380,250 V328" marker-end="url(#ahn)"/>
+      <text class="m" x="366" y="284" text-anchor="end">fleet/order</text>
+      <text class="l" x="366" y="301" text-anchor="end">un nodo por parada</text>
+      <g class="num"><circle cx="400" cy="290" r="9"/><text x="400" y="294" text-anchor="middle">3</text></g>
+
+      <path class="a" d="M500,330 V252" marker-end="url(#ah)"/>
+      <text class="m" x="514" y="284">order_response</text>
+      <text class="m" x="514" y="301">state</text>
+      <g class="num"><circle cx="480" cy="290" r="9"/><text x="480" y="294" text-anchor="middle">6</text></g>
+
+      <!-- Bus ↔ FM -->
+      <path class="a" d="M380,374 V448" marker-end="url(#ah)"/>
+      <path class="a" d="M500,450 V376" marker-end="url(#ah)"/>
+
+      <!-- Fila C: FM core -->
+      <rect class="box" x="250" y="450" width="340" height="100" rx="8"/>
+      <text class="t" x="420" y="480" text-anchor="middle">Fleet Manager (core)</text>
+      <text class="s" x="420" y="502" text-anchor="middle">cola · asignador · herramientas</text>
+      <text class="sn" x="420" y="528" text-anchor="middle">nuevo: varios nodos en orden · espera el «Listo»</text>
+      <g class="num"><circle cx="228" cy="500" r="9"/><text x="228" y="504" text-anchor="middle">4</text></g>
+
+      <rect class="store" x="700" y="460" width="240" height="80" rx="8"/>
+      <text class="t" x="820" y="495" text-anchor="middle">Instalación</text>
+      <text class="s" x="820" y="515" text-anchor="middle">fleet.yaml · catálogo de missions</text>
+      <path class="a" d="M700,500 H592" marker-end="url(#ah)"/>
+      <text class="l" x="646" y="492" text-anchor="middle">configura</text>
+
+      <!-- Drivers -->
+      <path class="a" d="M420,550 V618" marker-end="url(#ah)"/>
+      <text class="l" x="434" y="590">action + parámetros</text>
+
+      <rect class="box" x="250" y="620" width="340" height="44" rx="8"/>
+      <line class="div" x1="363" y1="620" x2="363" y2="664"/>
+      <line class="div" x1="477" y1="620" x2="477" y2="664"/>
+      <text class="t" x="306" y="647" text-anchor="middle">driver mir</text>
+      <text class="t" x="420" y="647" text-anchor="middle">driver sim</text>
+      <text class="t" x="533" y="647" text-anchor="middle">driver omron</text>
+
+      <path class="a" d="M306,664 V715 H155 V768" marker-end="url(#ah)"/>
+      <text class="l" x="167" y="748">REST</text>
+      <path class="a" d="M533,664 V715 H850 V768" marker-end="url(#ah)"/>
+      <text class="l" x="862" y="748">ARCL</text>
+
+      <!-- Robots -->
+      <rect class="box" x="40" y="770" width="230" height="90" rx="8"/>
+      <text class="t" x="155" y="798" text-anchor="middle">MiR250</text>
+      <text class="sn" x="155" y="819" text-anchor="middle">mission genérica «coger»</text>
+      <text class="s" x="155" y="838" text-anchor="middle">va a la parada, escribe registros</text>
+
+      <rect class="box new" x="470" y="770" width="230" height="90" rx="8"/>
+      <text class="t" x="585" y="798" text-anchor="middle">UR sobre el MiR</text>
+      <text class="s" x="585" y="819" text-anchor="middle">un programa con subprogramas</text>
+      <text class="s" x="585" y="838" text-anchor="middle">coge N piezas, las deja en su mesa</text>
+
+      <text class="s" x="370" y="775" text-anchor="middle">registros PLC del MiR</text>
+      <path class="an" d="M270,798 H468" marker-end="url(#ahn)"/>
+      <text class="l" x="370" y="791" text-anchor="middle">datos + START</text>
+      <path class="an" d="M470,838 H272" marker-end="url(#ahn)"/>
+      <text class="l" x="370" y="855" text-anchor="middle">ESTADO + unidades</text>
+      <g class="num"><circle cx="370" cy="818" r="9"/><text x="370" y="822" text-anchor="middle">5</text></g>
+
+      <rect class="box" x="760" y="770" width="180" height="90" rx="8"/>
+      <text class="t" x="850" y="798" text-anchor="middle">OMRON LD</text>
+      <text class="s" x="850" y="819" text-anchor="middle">real o digital</text>
+      <text class="s" x="850" y="838" text-anchor="middle">goal + macro</text>
+    </svg>
+    </div>
+    <figcaption>El FM no sabe qué es una pieza. El módulo almacén traduce el pedido a paradas y se lo entrega como una order VDA 5050 con varios nodos. Quien no tenga brazo no arranca el módulo y sigue enviando <code>fleet/order</code> como hasta ahora.</figcaption>
+  </figure>
+
+  <section>
+    <h2>Recorrido de un pedido</h2>
+    <ol>
+      <li>La persona dice: «tráeme a la mesa 2 tres contactores, dos cables de 0,5 mm y seis tornillos M8».</li>
+      <li>La voz lo convierte en un pedido con destino y líneas. Solo admite nombres de piezas y destinos que existan en los datos del almacén.</li>
+      <li>El módulo almacén busca la ubicación de cada pieza, ordena las paradas por <code>orden_ruta</code> y publica una <code>fleet/order</code> con un nodo por parada y un nodo final de entrega.</li>
+      <li>El FM elige un robot y lo mantiene reservado hasta el último nodo. Lanza cada nodo cuando termina el anterior.</li>
+      <li>En cada parada, la mission escribe en los registros el subprograma, la cantidad y la pose, y por último START. El UR coge las piezas, las deja en su mesa y devuelve ESTADO y unidades cogidas.</li>
+      <li>El módulo sigue el pedido por <code>order_response</code> y <code>state</code>. En la mesa 2 el robot espera: la persona descarga y pulsa «Listo». Si pasa el plazo sin respuesta, se da por hecho.</li>
+    </ol>
+  </section>
+
+  <section class="cols">
+    <div>
+      <h2>Qué cambia en el FM</h2>
+      <ul>
+        <li>Aceptar orders con varios nodos y ejecutarlos en orden en el mismo robot. Hoy solo admite uno.</li>
+        <li>Una action puede esperar el «Listo» de una persona, con plazo.</li>
+        <li>Después de la primera versión: herramienta por nodo y unidades cogidas en <code>state</code>.</li>
+      </ul>
+    </div>
+    <div>
+      <h2>Qué queda fuera del FM</h2>
+      <ul>
+        <li>Piezas, ubicaciones, destinos y datos del brazo.</li>
+        <li>El orden de recogida.</li>
+        <li>La voz y la interpretación del pedido.</li>
+        <li>Qué hacer si una línea falla o queda a medias.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+</body>
+</html>

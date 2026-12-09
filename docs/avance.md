@@ -4431,8 +4431,8 @@ las mejoras (jerga como `AUTOMATIC`/`RUNNING` y «cancelOrder», confirmar
 El siguiente paso del proyecto: una persona pide por voz varias piezas para
 una mesa y un AMR con brazo las recoge por el almacén. Se pensó antes de
 construir nada. Plan completo, contratos y fases:
-`../docs/plan-almacen.md` (fuera de este repo, porque abarca también la web
-del MiR, el UR y la voz); esquema en `../docs/encaje-modulo-almacen.png`.
+`clientes/almacen/docs/plan.md` (al principio fuera de este repo; se trajo
+el 2026-12-09, ver ese día); esquema en `clientes/almacen/docs/encaje.png`.
 
 217. **El almacén es un módulo aparte, cliente del FM.** Piezas,
      ubicaciones, destinos y datos del brazo no entran en el core ni en
@@ -4480,7 +4480,7 @@ Mission `cogerv2` hecha por el usuario en mir-1 y capturada
 (`imperialfleet-mission000-01-0001-016`); tipo de tarea `cogerv2` en
 `fleet.yaml`, solo en mir-1. Registros PLC fijados por el usuario (los que
 el sistema MiR-UR ya reservaba): 1 subprograma, 22 cantidad, 130–135 pose,
-11 START, 6 ESTADO y 23 unidades cogidas (`../docs/plan-almacen.md` §3.4).
+11 START, 6 ESTADO y 23 unidades cogidas (`clientes/almacen/docs/plan.md` §3.4).
 De momento con *Move* en vez de *Docking* y el brazo simulado: la variable
 `prueba_estado` escribe el registro 6 (2 bien, 3 error, 1 agota los 2 min
 del bucle); se quita cuando haya programa del UR.
@@ -4617,6 +4617,24 @@ real), con `entregar` en `config/fleet-sim.yaml`.
 Falta: probarlo con mir-1. El plan pedía una order de dos `coger` y un
 `entregar` en mir-2, pero `cogerv2` solo está en mir-1. Hace falta un tipo
 de tarea con `confirm` en `fleet.yaml` de `mirur-instalacion`.
+
+## 2026-12-09 — El diseño del almacén, al repo
+
+El plan y el esquema del módulo almacén estaban fuera del repo
+(`../docs/`), así que el compañero de la voz no los veía. Ahora viven en
+`clientes/almacen/` (donde irá el módulo, decisión 217): `README.md` con el
+esquema y qué es cada pieza, `docs/plan.md` (el plan, con las rutas
+ajustadas) y `docs/encaje.png` con su fuente `encaje.html`. El apartado del
+almacén en `clientes/voz/AGENTS.md` enlaza al README. Las copias de
+`../docs/` sobran.
+
+224. **Los datos reales del almacén van en `mirur-instalacion/almacen/`**
+     (`ALMACEN_DATOS` en `.env`), y el código del módulo en
+     `clientes/almacen/`, con datos de ejemplo inventados. Cambia la A2 del
+     plan, que los quería fuera de `mirur-instalacion`. Motivo: son de la
+     instalación y el repo del FM es público (decisión 135); en una carpeta
+     propia que el FM no lee se cumple lo que buscaba A2 (no mezclarlos con
+     el FM) sin un repo privado más que clonar y mantener.
 
 ## Pendiente (a 2026-10-29)
 
@@ -4781,7 +4799,7 @@ las del FM son placeholders y no hay tiempos que medir.
 **Funcionalidad nueva**
 
 - **#46** **Recogida de pedidos con brazo** (2026-12-04, decisiones 217–220,
-    `../docs/plan-almacen.md`). Hecho el 2026-12-09: `cogerv2` en mir-1
+    `clientes/almacen/docs/plan.md`). Hecho el 2026-12-09: `cogerv2` en mir-1
     con el brazo simulado (fase 1 sin UR), decimales en los registros del
     MiR (fase 0, lado MiR) y orders con varios nodos (fase 2a, probada
     con mir-1) y la action con confirmación (fase 2b, decisión 223, sin

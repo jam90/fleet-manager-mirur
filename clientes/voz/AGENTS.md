@@ -144,6 +144,7 @@ cargar con eso.
 **Entre la pasarela y el FM va un proceso nuevo, el módulo almacén** (`clientes/almacen/`, aún sin
 construir, lo hace el profesor). Tiene el catálogo de piezas, ubicaciones y destinos, convierte el
 pedido en una order VDA 5050 con una parada por pieza más la entrega, la manda al FM y sigue cómo va.
+Esquema de cómo encaja todo y plan completo: [`clientes/almacen/README.md`](../almacen/README.md).
 
 Lo que se pide a la pasarela:
 

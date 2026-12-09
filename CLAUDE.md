@@ -89,7 +89,7 @@
   `OMRON_MQTT_PASSWORD`; las órdenes, siempre por ARCL (decisión 207).
   Tras reiniciar el FM retoma los trabajos de la cola (no las macros, sin
   id; decisión 214); el digital simula `gotoPoint` y `MacroTask` (215).
-- **Recogida de pedidos con brazo** (#46, `../docs/plan-almacen.md`,
+- **Recogida de pedidos con brazo** (#46, `clientes/almacen/docs/plan.md`,
   decisiones 217–223): orders de varios nodos, un paso por action en el
   mismo robot (fase 2a, decisión 218, probada con mir-1 el 2026-12-09), y
   actions con confirmación (`confirm: {timeout_s}`, instantAction
