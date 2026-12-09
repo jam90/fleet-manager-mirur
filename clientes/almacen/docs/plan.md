@@ -330,6 +330,14 @@ confirmación por OK y por plazo. Después, con mir-2, una order de dos
 
 ### Fase 3 — Módulo almacén v1
 
+**Alcance para empezar (2026-12-09, decisión 225 del FM):** sin datos
+reales, con una lista de prueba de piezas inventadas en positions que
+existen (`Paletizado`, `Deshecho`, `Montaje`…); el brazo, simulado con
+`prueba_estado`; la voz se conecta después, cuando esté la API (avisa el
+usuario al compañero). El «Listo» y una interfaz unificada de las tres
+partes (voz, almacén y FM) se piensan al final; por ahora, la página del
+almacén y la web del FM.
+
 Esta carpeta, `clientes/almacen/` (junto a `clientes/voz/`),
 con su README. No importa nada de `fm/` salvo `fm/vda5050/header.py`, como
 hacen los scripts.

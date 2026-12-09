@@ -4652,6 +4652,23 @@ almacén en `clientes/voz/AGENTS.md` enlaza al README. Las copias de
      propia que el FM no lee se cumple lo que buscaba A2 (no mezclarlos con
      el FM) sin un repo privado más que clonar y mantener.
 
+## 2026-12-09 — Alcance del módulo almacén para empezar (fase 3)
+
+225. **Primera versión del módulo almacén, decidido por el usuario:**
+     - **Sin datos reales todavía.** Se hace una lista de prueba inicial,
+       con piezas inventadas en positions que existen en `suberri_mirur`
+       (p. ej. `Paletizado`, `Deshecho`, `Montaje`), para poder probar con
+       mir-1. La de ejemplo que va en el repo puede ser esa misma.
+     - **El brazo sigue simulado con `prueba_estado`** en `cogerv2`.
+     - **La voz, más tarde.** El usuario avisa al compañero cuando la API
+       HTTP del módulo esté hecha; hasta entonces no se toca
+       `clientes/voz/`.
+     - **«Listo» y la interfaz, al final.** Se quiere una interfaz
+       unificada entre las tres partes (voz, almacén y FM), en la que se
+       pueda pasar de una a otra; se piensa cuando esté el resto. Por
+       ahora se trabaja la página del almacén y la web del FM. El
+       `confirmAction` del FM (decisión 223) ya está y basta para probar.
+
 ## Pendiente (a 2026-10-29)
 
 Lista única de lo abierto. **Los números (`#21`) son identificadores, no orden:** se
@@ -4725,17 +4742,20 @@ Los avisos por tiempo anómalo (#5) esperan a las missions reales (#1): hoy
 las del FM son placeholders y no hay tiempos que medir.
 
 - **Estado al cerrar (2026-12-09):** commiteado y subido en los dos repos
-    (FM hasta `b84bacc`). Hecho hoy: `cogerv2` en mir-1 con el brazo simulado
-    (`prueba_estado`), probada con el robot (decisión 222: fallo del brazo →
-    robot en Error hasta `clearErrors`); positions de parámetro solo del mapa
-    activo (221, probada); orders con varios nodos (218, fase 2a), probada
-    con mir-1 (tres `cogerv2` y `ir_a_espera`; y un paso que falla corta la
-    order); y la 2b (action con confirmación, decisión 223), probada con
-    mir-1 y la mission `entregar` (`-017`, `confirm` 180 s): con «Listo» y
-    dejando vencer el plazo. El diseño del almacén, en `clientes/almacen/`
-    (224). Siguiente: el módulo almacén (fase 3). mir-2 vuelve a estar en
-    `suberri_mirur`. En `mirur-instalacion`, commiteados `entregar` y su
-    mission; sigue sin commitear el borrador `prueba-pregunta` (`-013`). Sin commitear en `mirur-instalacion`: el borrador
+    (FM hasta `a28d778`, `mirur-instalacion` hasta `d3dd6f1`); sin commitear,
+    solo la decisión 225 y esta nota. Hecho hoy: `cogerv2` en mir-1 con el
+    brazo simulado (`prueba_estado`), probada con el robot (decisión 222:
+    fallo del brazo → robot en Error hasta `clearErrors`); positions de
+    parámetro solo del mapa activo (221, probada); orders con varios nodos
+    (218, fase 2a), probada con mir-1 (tres `cogerv2` y `ir_a_espera`; y un
+    paso que falla corta la order); la 2b (action con confirmación, 223),
+    probada con mir-1 y la mission `entregar` (`-017`, `confirm` 180 s): con
+    «Listo» y dejando vencer el plazo; el diseño del almacén, en
+    `clientes/almacen/` (224). **Siguiente: el módulo almacén (fase 3) con
+    el alcance de la decisión 225**: empezar por la lista de prueba y la
+    traducción pedido → order, con tests y sin robot; luego MQTT con el FM,
+    la API HTTP y la página del almacén. mir-2 vuelve a estar en
+    `suberri_mirur`. En `mirur-instalacion` sigue sin commitear el borrador
     `prueba-pregunta` (`-013`), como antes.
 - **Estado al cerrar (2026-11-25):** commiteado y subido en los dos repos
     hasta `7bd57a2` (FM); sin commitear, solo esta nota de cierre y el
