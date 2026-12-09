@@ -4631,8 +4631,8 @@ probados con los MiR**; lo siguiente, a elegir entre lo de abajo (#45, #39,
 Los avisos por tiempo anómalo (#5) esperan a las missions reales (#1): hoy
 las del FM son placeholders y no hay tiempos que medir.
 
-- **Estado al cerrar (2026-12-09):** commiteado en los dos repos, sin
-    subir a GitHub. Hecho hoy: `cogerv2` en mir-1 con el brazo simulado
+- **Estado al cerrar (2026-12-09):** commiteado y subido en los dos repos
+    (FM hasta `b84bacc`). Hecho hoy: `cogerv2` en mir-1 con el brazo simulado
     (`prueba_estado`), probada con el robot (decisión 222: fallo del brazo →
     robot en Error hasta `clearErrors`); positions de parámetro solo del mapa
     activo (221, probada); orders con varios nodos (218, fase 2a, solo
