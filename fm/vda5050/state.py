@@ -60,6 +60,11 @@ I_IDLE_RETURN_IN = "IDLE_RETURN_IN"       # s que faltan para mandarlo a la espe
 # con la hora en que se pidió; o pedido y esperando a que acabe su order o su carga.
 I_MAINTENANCE = "MAINTENANCE"
 I_MAINTENANCE_PENDING = "MAINTENANCE_PENDING"
+# Del core (decisión 223): una action terminada espera a que la confirmen
+# (instantAction `confirmAction`). Descriptor: su actionId; y los segundos
+# que quedan para darla por hecha, como texto.
+I_CONFIRM_PENDING = "CONFIRM_PENDING"
+I_CONFIRM_IN = "CONFIRM_IN"
 
 
 def drop_none(d: Any) -> Any:

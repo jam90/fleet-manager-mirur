@@ -16,7 +16,8 @@ from fm.vda5050.order import MAX_NODE_ACTIONS, MAX_ORDER_NODES
 INSTANT_ACTIONS = ("startPause", "stopPause", "cancelOrder", "stateRequest", "factsheetRequest",
                    "startMaintenance", "stopMaintenance",   # propias: mantenimiento (decisión 167)
                    "retryIdleReturn",                       # propia: vuelta a la espera (decisión 171)
-                   "clearErrors")                           # propia: reset y reanudar (decisión 173)
+                   "clearErrors",                           # propia: reset y reanudar (decisión 173)
+                   "confirmAction")                         # propia: dar por buena una action (decisión 223)
 
 # Límites del FM, no del robot: los que impone el ciclo de orders (decisión 218;
 # antes, un nodo y una action, decisiones 10/11).

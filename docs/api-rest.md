@@ -282,7 +282,7 @@ Robots, the missions each one accepts, and battery thresholds.
   ],
   "fleet_manufacturer": "imperial_fleet",
   "auto_charge": { "battery_floor": 20, "priority": 10, "abort_cooldown_s": 60 },
-  "instant_actions": ["startPause", "stopPause", "cancelOrder", "stateRequest"]
+  "instant_actions": ["startPause", "stopPause", "cancelOrder", "stateRequest", "…", "confirmAction"]
 }
 ```
 
@@ -300,6 +300,7 @@ Just the `actions` list for one robot.
 
 ```json
 { "actionType": "cancelOrder" }
+{ "actionType": "confirmAction", "params": { "actionId": "act-3" } }
 ```
 
 | actionType | Effect |
@@ -308,6 +309,11 @@ Just the `actions` list for one robot.
 | `stopPause` | Resume |
 | `cancelOrder` | Cancel the current order (its status becomes `FAILED`) |
 | `stateRequest` | Publish a fresh status immediately |
+| `confirmAction` | "Done": a task type with `confirm` keeps the robot waiting after its mission until someone confirms or the timeout runs out. `params.actionId` (optional) = the action being confirmed, from the robot's `CONFIRM_PENDING` information |
+
+The FM also accepts `startMaintenance`, `stopMaintenance`, `retryIdleReturn`
+and `clearErrors` (see the README). `params` is optional: `{key: value}` →
+`actionParameters`.
 
 Response: `{"actionId": "ui-xxxxxxxx"}`. The result shows up in the robot's
 `instantActionStates`. `400` = not allowed, `404` = unknown robot.

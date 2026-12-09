@@ -77,6 +77,9 @@ actions:                            # catálogo: cada actionType se define UNA v
     mission: imperialfleet-mission000-01-0001-006   # Simular Apertura Puerta H2DX MIRUR
     position_inputs: [target_pos]   # la order trae {"key": "target_pos", "value": "H2D2"}
     expected_s: 90                  # opcional: más de 90 s en ejecución → aviso
+  entregar:
+    mission: imperialfleet-mission000-01-0001-003
+    confirm: { timeout_s: 180 }     # opcional: al terminar, espera «Listo» (o 180 s)
 robots:
   mir-1:
     driver: mir                     # por defecto "mir"
@@ -92,7 +95,7 @@ robots:
 El core solo lee `driver`, `manufacturer` (opcional; por defecto el del
 driver), `battery_min` y la lista `actions` de cada robot (qué actionTypes
 puede hacer), que tienen que estar en el catálogo `actions:`, y de cada
-action del catálogo, `expected_s` (ver más abajo). Cada robot
+action del catálogo, `expected_s` y `confirm` (ver más abajo). Cada robot
 recibe la definición del catálogo de las actions que tiene habilitadas; esa
 definición, y el resto del bloque del robot, van crudos al driver, que los
 valida al arrancar (`fm/adapters/mir/config.py`). No hay forma de cambiar una
@@ -152,6 +155,23 @@ espera en la cola del robot (p. ej. detrás de una carga). Para elegir el
 valor, `scripts/mission_durations.py <serial>` lo propone a partir de la
 historia del robot. El log dice cuánto estuvo en ejecución cada order al
 terminar.
+
+**`confirm: {timeout_s: N}`** (cualquier driver, opcional; decisión 223):
+al terminar su mission, la action no termina todavía. Espera a que alguien
+la dé por buena, para que el robot no se vaya antes de que descarguen. Mientras
+tanto:
+- su `actionStatus` sigue `RUNNING` y el robot, ocupado: no recibe otras
+  orders, no va a la espera, no se lanza la auto-carga y, en una order de
+  varios nodos, el paso siguiente no empieza;
+- `state.information[]` lleva `CONFIRM_PENDING` (su `actionId`) y
+  `CONFIRM_IN` (segundos que quedan, como texto).
+
+Termina con la instantAction propia `confirmAction` (abajo; en la web,
+«✔ Listo» en la tarjeta del robot) o, si nadie confirma, a los `N` segundos:
+entonces se da por hecha (`FINISHED`, `actionResult` «sin confirmación en …:
+se da por hecha») y el robot sigue. El plazo lo lleva el FM y se guarda en
+la cola de `fleet/order`: si el FM se reinicia, se retoma con el mismo plazo
+(el tiempo caído cuenta). `cancelOrder` mientras espera cancela la order.
 
 El resto de `actionParameters` se reenvían solo si la mission expone ese
 `input_name`; si no, se ignoran. En el `POST /mission_queue` cada parámetro va
@@ -577,6 +597,7 @@ actions de una order. Soportadas:
 | `stopMaintenance` | propia: lo saca del mantenimiento | `FINISHED`, también si no lo estaba |
 | `retryIdleReturn` | propia: la zona de espera está libre; tras fallar la vuelta a la espera, la manda ya | `FINISHED`, o `FAILED` si el robot no tiene vuelta a la espera |
 | `clearErrors` | propia: reset del robot (como el de su web) y en marcha otra vez (MiR: `PUT /status {clear_error: true}` y `{state_id: 3}`) | `FINISHED`, o `FAILED` si el driver no lo soporta |
+| `confirmAction` | propia: da por buena la action que espera confirmación (`confirm`, arriba). Parámetro opcional `actionId`: la que se confirma, para que un «Listo» que llega tarde no confirme la espera siguiente | `FINISHED` (también si esa action ya estaba confirmada), o `FAILED` + `INVALID_INSTANT_ACTION` si no espera ninguna |
 | otros | no soportado | `FAILED` + `INVALID_INSTANT_ACTION` |
 
 El resultado va en `state.instantActionStates[]` y los fallos en
@@ -707,7 +728,7 @@ lista para usar en `scripts/api.http`.
 | `GET` | `/api/robots/<serial>/actions` | actionTypes que acepta ese robot |
 | `POST` | `/api/fleet/order?wait=N` | `{actionType, params, orderId?}` → `fleet/order`; el FM elige robot |
 | `POST` | `/api/robots/<serial>/order?wait=N` | igual, pero `<serial>/order` (sin asignador) |
-| `POST` | `/api/robots/<serial>/instant` | `{actionType}`: `startPause`, `stopPause`, `cancelOrder`, `stateRequest`, `startMaintenance`, `stopMaintenance`, `retryIdleReturn`, `clearErrors` |
+| `POST` | `/api/robots/<serial>/instant` | `{actionType, params?}`: `startPause`, `stopPause`, `cancelOrder`, `stateRequest`, `startMaintenance`, `stopMaintenance`, `retryIdleReturn`, `clearErrors`, `confirmAction` (`params: {actionId}`) |
 | `GET` | `/api/orders?limit=` · `/api/orders/<orderId>` | seguimiento de orders (últimas 200, en RAM) |
 | `POST` | `/api/orders/<orderId>/cancel?wait=N` | cancela una fleet order, en la cola o en curso (200 `CANCELLED`, 409 si no se puede) |
 | `POST` | `/api/orders/<orderId>/requeue?wait=N` | relanza una fleet order en duda tras reiniciar el FM (200 `QUEUED`, 409 si no está en duda) |

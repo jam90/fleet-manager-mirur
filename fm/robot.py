@@ -57,6 +57,9 @@ class Robot:
         # índices del driver en el próximo poll, que corre en el hilo del robot.
         self.reindex = False
         self.orders = OrderTracker(self.serial)
+        # Plazo de confirmación de cada tipo de tarea (decisión 223), con la
+        # config de ahora (`fm/reload.py` cambia `self.cfg` en caliente).
+        self.orders.confirm_for = lambda action_type: self.cfg.confirm_s.get(action_type)
         self.charge = ChargeGuard(self.serial, auto_charge or AutoChargeConfig())
         self.idle = IdleGuard(self.serial, cfg.idle_return, clock)    # vuelta a la espera (decisión 136)
         # Site de la flota (`FleetConfig.site`, decisión 129); lo cambia en
@@ -119,9 +122,10 @@ class Robot:
         # En mantenimiento no se lanza ninguna carga, pero la que ya estaba
         # en marcha se sigue hasta que acabe (decisión 168). Tampoco en mitad
         # de una order de varios pasos: se colaría entre dos (decisión 218);
-        # en el último, se encola detrás como siempre.
+        # en el último, se encola detrás como siempre. Ni con una action
+        # esperando confirmación (decisión 223): el robot se iría de la mesa.
         a = self.orders.active
-        mid_order = a is not None and a.alive and a.more_steps
+        mid_order = a is not None and a.alive and (a.more_steps or a.awaiting_confirm)
         self.charge.tick(self.driver, self.last_telemetry, launch=not self.in_maintenance and not mid_order)
         t = self.last_telemetry
         # Una parada de seguridad (alguien se acerca) no corta la cuenta de la

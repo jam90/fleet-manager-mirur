@@ -4577,6 +4577,47 @@ mano, `send_fleet_order.py` y `send_order.py` aceptan pasos separados por
   tarea `FAILED` con `step 1` y el motivo del MiR. mir-1 se quedó en Error
   (`MIR_10101`) hasta el reset, como con la decisión 222.
 
+## 2026-12-09 — Action con confirmación (#46, fase 2b; decisión 220)
+
+Hecho sin robot: tests (`tests/test_confirm.py`) y el FM simulado de punta a
+punta en un broker aparte (puerto 1885, web en 8051, para no tocar el FM
+real), con `entregar` en `config/fleet-sim.yaml`.
+
+223. **Cómo queda la confirmación** (la decide la 220; esto es cómo se hace).
+     - **Config.** `confirm: {timeout_s: N}` en la action del catálogo; lo
+       lee el core, como `expected_s` (`RobotConfig.confirm_s`). Siempre con
+       plazo: sin él, un robot podría quedarse retenido para siempre.
+     - **Espera.** Cuando su mission acaba bien, el paso no termina: sigue
+       `RUNNING` en `actionStates` y `ActiveOrder.awaiting_confirm` cuenta
+       como order viva. Así lo ven ocupado el asignador, la cola, la vuelta
+       a la espera y el mantenimiento, y el paso siguiente no se lanza. La
+       auto-carga tampoco se lanza: aunque sea el último paso, el robot se
+       iría de la mesa. En el `state`, `CONFIRM_PENDING` (el `actionId`) y
+       `CONFIRM_IN` (segundos que quedan, como `IDLE_RETURN_IN`).
+     - **Fin.** InstantAction propia `confirmAction`, con `actionId`
+       opcional (para que un «Listo» que llega tarde no confirme la espera
+       siguiente; repetir la de una ya confirmada es `FINISHED`, por el
+       doble clic), o el plazo, que la da por hecha (`FINISHED`, «sin
+       confirmación en …: se da por hecha»). `cancelOrder` mientras espera
+       cancela la order. Solo en `<serial>/instantActions`: quien manda la
+       order sabe el robot por el `ASSIGNED`. En `fleet/instantActions`, por
+       `orderId`, no hace falta todavía.
+     - **Plazo.** Lo pone y lo vence el `Dispatcher` con su reloj (epoch), en
+       cada tick (`_confirm_tick`), aunque el robot no responda; se guarda en
+       la tarea (`confirm_until`, columna nueva en SQLite, que los ficheros
+       viejos ganan solos). Tras un reinicio, `_readopt` se lo devuelve: el
+       tiempo con el FM caído cuenta. Las orders dirigidas esperan igual,
+       pero no se guardan, como todo lo dirigido.
+     - **Web.** «✔ Listo» en la tarjeta de Operación y «Espera «Listo»» con
+       el contador; el estado del robot, «espera «Listo»». La API REST
+       acepta `params` en `POST /api/robots/<serial>/instant`. En
+       Configuración, el campo «Esperar «Listo» al terminar», y el paso de
+       la Guía que da de alta un tipo de tarea lo explica.
+
+Falta: probarlo con mir-1. El plan pedía una order de dos `coger` y un
+`entregar` en mir-2, pero `cogerv2` solo está en mir-1. Hace falta un tipo
+de tarea con `confirm` en `fleet.yaml` de `mirur-instalacion`.
+
 ## Pendiente (a 2026-10-29)
 
 Lista única de lo abierto. **Los números (`#21`) son identificadores, no orden:** se
@@ -4655,7 +4696,9 @@ las del FM son placeholders y no hay tiempos que medir.
     robot en Error hasta `clearErrors`); positions de parámetro solo del mapa
     activo (221, probada); orders con varios nodos (218, fase 2a), probada
     con mir-1 (tres `cogerv2` y `ir_a_espera`; y un paso que falla corta la
-    order). Siguiente: la 2b (action con confirmación, 220). mir-2 vuelve a
+    order); y la 2b (action con confirmación, decisión 223), con tests y el
+    FM simulado, sin probar con robot. Siguiente: probar la 2b con mir-1
+    (un tipo de tarea con `confirm` en `mirur-instalacion`). mir-2 vuelve a
     estar en `suberri_mirur`. Sin commitear en `mirur-instalacion`: el borrador
     `prueba-pregunta` (`-013`), como antes.
 - **Estado al cerrar (2026-11-25):** commiteado y subido en los dos repos
@@ -4741,7 +4784,8 @@ las del FM son placeholders y no hay tiempos que medir.
     `../docs/plan-almacen.md`). Hecho el 2026-12-09: `cogerv2` en mir-1
     con el brazo simulado (fase 1 sin UR), decimales en los registros del
     MiR (fase 0, lado MiR) y orders con varios nodos (fase 2a, probada
-    con mir-1). Falta: 2b (action con confirmación, decisión 220), el módulo
+    con mir-1) y la action con confirmación (fase 2b, decisión 223, sin
+    probar con robot). Falta: probar la 2b con mir-1, el módulo
     `clientes/almacen/` (fase 3), el programa del UR y su lado de los
     registros.
     Por pensar: la integración visual de la web del FM con el módulo (cómo

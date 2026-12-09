@@ -14,6 +14,10 @@ hacer todos los pasos (se traducen todos antes de lanzar el primero), y
 `tick()` lanza el siguiente cuando termina el anterior (`Robot.advance`).
 Antes de cada POST se guarda el paso en la tarea, como `ASSIGNING`: si el
 FM se cae justo ahí, al arrancar lo busca en el robot por su etiqueta.
+
+Confirmación (decisión 223): el plazo de una action que espera a una
+persona lo lleva `tick()` con el reloj del `Dispatcher` (`_confirm_tick`) y
+se guarda en la tarea; al arrancar, `_readopt` se lo devuelve al robot.
 """
 from __future__ import annotations
 
@@ -253,6 +257,7 @@ class Dispatcher:
         """Cada tick, con la telemetría recién leída: lanzar el paso siguiente
         de las orders de varios nodos, seguir las tareas en curso, caducar las
         que llevan demasiado esperando y repartir la cola."""
+        self._confirm_tick()
         self._advance()
         self._follow_assigned()
         self._retry_doubts()
@@ -386,6 +391,23 @@ class Dispatcher:
         return next((t for t in self.tasks.alive() if t.serial == robot.serial and t.tag == a.tag
                      and t.status in (ASSIGNED, ASSIGNING)), None)
 
+    def _confirm_tick(self) -> None:
+        """Plazo de las actions que esperan confirmación (decisión 223), en
+        todos los robots: se pone al quedarse esperando y, si vence, se dan
+        por hechas (`_advance` lanza el paso siguiente en este mismo tick).
+        El plazo se guarda en su tarea, que sobrevive a un reinicio."""
+        now = self.clock()
+        for robot in self.robots.values():
+            a = robot.orders.active
+            if a is None:
+                continue
+            if robot.orders.confirm_tick(now):
+                self.publish_state(robot)
+            task = self._task_of(robot, a)
+            if task is not None and task.confirm_until != a.confirm_until:
+                task.confirm_until = a.confirm_until
+                self.tasks.save(task)
+
     def _advance(self) -> None:
         """Lanza el paso siguiente de las orders de varios nodos cuyo paso en
         curso terminó bien (decisión 218), en todos los robots, también las
@@ -498,6 +520,7 @@ class Dispatcher:
             # anterior terminó bien y `_advance` lo lanza en el próximo tick.
             robot.orders.accept(task.order, jobs, None, index=task.step - 1, tag=task.tag)
             robot.orders.active.job_status = "FINISHED"
+            robot.orders.active.confirmed = True     # si pedía confirmación, ya la tuvo (decisión 223)
             robot.orders.active.finished_action_ids.add(jobs[task.step - 1].action.actionId)
             log.info("[fleet] fleet/order %s: retomada en %s; se lanza el paso %d de %d",
                      task.order_id, task.serial, task.step + 1, len(jobs))
@@ -508,6 +531,9 @@ class Dispatcher:
             self._close(task, FAILED, f"el FM se reinició y no puede retomarla: {e}")
             return False
         robot.orders.accept(task.order, jobs, task.job_id, index=task.step, tag=task.tag)
+        # Si su paso esperaba confirmación, sigue con el mismo plazo (decisión
+        # 223): el tiempo con el FM caído cuenta, y si ya venció, se da por hecha.
+        robot.orders.active.confirm_until = task.confirm_until
         steps = f", paso {task.step + 1} de {len(jobs)}" if len(jobs) > 1 else ""
         log.info("[fleet] fleet/order %s: retomada en %s (job=%s%s)", task.order_id, task.serial, task.job_id, steps)
         return True

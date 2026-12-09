@@ -78,10 +78,10 @@ STATIC = Path(__file__).resolve().parent / "static"
 CATALOG = Path(__file__).resolve().parents[2] / "catalog"
 
 # Propias: startMaintenance/stopMaintenance (modo mantenimiento, decisión 167),
-# retryIdleReturn (la espera está libre, decisión 171) y clearErrors (reset y
-# reanudar, decisión 173).
+# retryIdleReturn (la espera está libre, decisión 171), clearErrors (reset y
+# reanudar, decisión 173) y confirmAction («Listo», decisión 223).
 INSTANT_ALLOWED = ("startPause", "stopPause", "cancelOrder", "stateRequest",
-                   "startMaintenance", "stopMaintenance", "retryIdleReturn", "clearErrors")
+                   "startMaintenance", "stopMaintenance", "retryIdleReturn", "clearErrors", "confirmAction")
 
 # Orders recordadas para `/api/orders`. Vive en RAM (como todo el FM): basta
 # con que un cliente pueda consultar las de la última jornada.
@@ -127,6 +127,8 @@ def _phase(action_states: list[dict]) -> str | None:
 
 class InstantIn(BaseModel):
     actionType: str
+    params: dict[str, Any] = Field(default={}, description="actionParameters como {key: value} "
+                                   "(p.ej. {actionId} en confirmAction)")
 
 
 class SyncIn(BaseModel):
@@ -1058,11 +1060,11 @@ class WebServer:
         msg = self.last.get(topic(self.cfg.mqtt.fleet_manufacturer, FLEET, "queue"))
         return None if msg is None else msg["tasks"]
 
-    def send_instant(self, serial: str, action_type: str) -> str:
+    def send_instant(self, serial: str, action_type: str, params: dict[str, Any] | None = None) -> str:
         action_id = f"ui-{uuid.uuid4().hex[:8]}"
         self.bus.publish(serial, "instantActions", {
             "actions": [{"actionType": action_type, "actionId": action_id, "blockingType": "NONE",
-                         "actionParameters": []}]})
+                         "actionParameters": [{"key": k, "value": v} for k, v in (params or {}).items()]}]})
         log.info("[web] %s/instantActions %s", serial, action_type)
         return action_id
 
@@ -1334,7 +1336,7 @@ class WebServer:
             robot_or_404(serial)
             if body.actionType not in INSTANT_ALLOWED:
                 raise HTTPException(400, f"instantAction '{body.actionType}' no admitida; hay {INSTANT_ALLOWED}")
-            return {"actionId": self.send_instant(serial, body.actionType)}
+            return {"actionId": self.send_instant(serial, body.actionType, body.params)}
 
         @app.get("/api/robots/{serial}/missions")
         def robot_missions(serial: str):     # `def`: REST bloqueante, en el pool de hilos

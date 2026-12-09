@@ -14,17 +14,28 @@ asignador, la carga, la vuelta a la espera y el mantenimiento). Si un paso
 falla o se cancela, la order termina ahí y el resto no se ejecuta. Lanzar
 el paso siguiente sí toca la red: lo hace `Robot.advance()`, desde el hilo
 principal, no `poll()`.
+
+**Confirmación** (decisión 223, #46 fase 2b): una action del catálogo con
+`confirm: {timeout_s}` no termina cuando acaba su mission. Su paso sigue
+`RUNNING` en `actionStates` y el robot ocupado hasta que alguien la da por
+buena (`confirm()`, instantAction `confirmAction`) o pasa el plazo
+(`confirm_tick()`, que la da por hecha). En el `state`, `CONFIRM_PENDING`
+(qué action espera) y `CONFIRM_IN` (segundos que quedan). El plazo lo lleva
+el `Dispatcher` con su reloj y lo guarda en la tarea de la cola, así que
+sobrevive a un reinicio del FM.
 """
 from __future__ import annotations
 
 import logging
+import math
 from dataclasses import dataclass, field
+from typing import Callable
 
 from fm.adapters.base import JOB_ALIVE, Job, JobStatus, RobotDriver, Telemetry, job_result
 from fm.vda5050.order import Action, Order, OrderRejected
 from fm.vda5050.state import (E_MOBILE_ROBOT_NOT_AVAILABLE, E_ORDER_DURATION_EXCEEDED, E_ORDER_EXECUTION_FAILED,
                               E_OTHER_ORDER_ACTIVE, E_OUTDATED_ORDER_UPDATE, E_VALIDATION_FAILURE,
-                              ActionState, Error, error_for_order)
+                              I_CONFIRM_IN, I_CONFIRM_PENDING, ActionState, Error, Info, error_for_order)
 from fm.vda5050.state_builder import StateOverlay
 
 log = logging.getLogger("fm.orders")
@@ -84,6 +95,14 @@ class ActiveOrder:
     run_s: float = 0.0
     counted_at: float | None = None        # última observación que contaba
     slow_error: Error | None = None        # aviso de `expected_s` superado
+    # Confirmación (decisión 223): segundos de plazo de cada paso (None = no
+    # espera), tomados de la config al aceptar; y, del paso en curso, si ya
+    # se resolvió, hasta cuándo espera (reloj del `Dispatcher`, epoch) y
+    # cuánto le queda (para el `state`).
+    confirm_s: list[float | None] = field(default_factory=list)
+    confirmed: bool = False
+    confirm_until: float | None = None
+    confirm_left: float | None = None
 
     @property
     def job(self) -> Job:
@@ -91,18 +110,30 @@ class ActiveOrder:
         return self.jobs[self.index]
 
     @property
+    def step_confirm_s(self) -> float | None:
+        """Plazo de confirmación del paso en curso (None = no la pide)."""
+        return self.confirm_s[self.index] if self.index < len(self.confirm_s) else None
+
+    @property
+    def awaiting_confirm(self) -> bool:
+        """Su mission terminó bien y espera a que alguien la dé por buena."""
+        return self.job_status == "FINISHED" and self.step_confirm_s is not None and not self.confirmed
+
+    @property
     def more_steps(self) -> bool:
         return self.index < len(self.jobs) - 1
 
     @property
     def advance_due(self) -> bool:
-        """El paso en curso terminó bien y queda otro por lanzar."""
-        return self.job_status == "FINISHED" and self.more_steps
+        """El paso en curso terminó bien (y, si la pedía, confirmado) y queda
+        otro por lanzar."""
+        return self.job_status == "FINISHED" and self.more_steps and not self.awaiting_confirm
 
     @property
     def alive(self) -> bool:
-        """La order sigue: su paso en curso está vivo, o queda alguno."""
-        return self.job_status in JOB_ALIVE or self.advance_due
+        """La order sigue: su paso en curso está vivo o espera confirmación,
+        o queda alguno."""
+        return self.job_status in JOB_ALIVE or self.awaiting_confirm or self.advance_due
 
 
 class OrderTracker:
@@ -113,6 +144,10 @@ class OrderTracker:
         self.exec_errors: list[Error] = []        # fallo de ejecución de la order activa
         self.instant_errors: list[Error] = []     # (H5) rechazos de instantActions
         self.instant_states: list[ActionState] = []
+        # Plazo de confirmación de un actionType (decisión 223); lo pone
+        # `Robot` con su config, que puede cambiar en caliente. Se lee al
+        # aceptar cada order.
+        self.confirm_for: Callable[[str], float | None] = lambda action_type: None
 
     # ------------------------------------------------------------ consultas
     @property
@@ -159,7 +194,8 @@ class OrderTracker:
         anteriores ya terminaron bien."""
         jobs = [jobs] if isinstance(jobs, Job) else list(jobs)
         done = self.done_action_ids(order) | {j.action.actionId for j in jobs[:index]}
-        self.active = ActiveOrder(order, jobs, job_id, index=index, finished_action_ids=done, tag=tag)
+        self.active = ActiveOrder(order, jobs, job_id, index=index, finished_action_ids=done, tag=tag,
+                                  confirm_s=[self.confirm_for(j.action.actionType) for j in jobs])
         self.order_errors.clear()
         self.exec_errors.clear()
         steps = f" (paso {index + 1} de {len(jobs)})" if len(jobs) > 1 else ""
@@ -177,6 +213,7 @@ class OrderTracker:
         a.index += 1
         a.job_id, a.job_status, a.result = None, "WAITING", None
         a.run_s, a.counted_at, a.slow_error = 0.0, None, None
+        a.confirmed, a.confirm_until, a.confirm_left = False, None, None
         a.job.tag = step_tag(a.tag, a.index)
         return a.job
 
@@ -207,6 +244,38 @@ class OrderTracker:
                 self.next_job()
             a.job_status = "FAILED"
             a.result = "cancelada por cancelOrder"
+            a.confirm_until = a.confirm_left = None
+
+    # --------------------------------------------------------- confirmación
+    def confirm(self, how: str) -> None:
+        """Da por bueno el paso que espera confirmación (decisión 223): pasa a
+        FINISHED de verdad, con `how` como `actionResult`. Si queda otro paso,
+        `Robot.advance` lo lanza en el tick; si era el último, la order termina."""
+        a = self.active
+        assert a is not None and a.awaiting_confirm
+        a.confirmed, a.confirm_until, a.confirm_left = True, None, None
+        a.result = how
+        log.info("[%s] order %s: %s %s", self.serial, a.order.orderId, a.job.action.actionId, how)
+
+    def confirm_tick(self, now: float) -> bool:
+        """Cada tick, con el reloj del `Dispatcher` (epoch): pone el plazo al
+        paso que acaba de quedarse esperando (si no lo trae ya, tras un
+        reinicio), y si ha vencido lo da por hecho. True si lo ha resuelto."""
+        a = self.active
+        if a is None or not a.awaiting_confirm:
+            return False
+        limit = a.step_confirm_s
+        if a.confirm_until is None:
+            a.confirm_until = now + limit
+            log.info("[%s] order %s: %s terminada; espera confirmación (%s como mucho)", self.serial,
+                     a.order.orderId, a.job.action.actionId, _human_s(limit))
+        a.confirm_left = max(0.0, a.confirm_until - now)
+        if a.confirm_left > 0:
+            return False
+        log.warning("[%s] order %s: %s sin confirmación en %s: se da por hecha", self.serial,
+                    a.order.orderId, a.job.action.actionId, _human_s(limit))
+        self.confirm(f"sin confirmación en {_human_s(limit)}: se da por hecha")
+        return True
 
     def reject(self, order_id: str | None, err: OrderRejected) -> Error:
         e = error_for_order(err.error_type, err.description, order_id, level="WARNING")
@@ -282,7 +351,13 @@ class OrderTracker:
             cut = a.job_status == "FAILED"
             for act in a.order.released_actions():
                 result = None
-                if act.actionId == a.job.action.actionId:
+                if act.actionId == a.job.action.actionId and a.awaiting_confirm:
+                    # Su mission acabó, pero la action no hasta que la confirmen.
+                    st = "RUNNING"
+                    ov.information.append(Info(I_CONFIRM_PENDING, "INFO", act.actionId))
+                    left = a.confirm_left if a.confirm_left is not None else a.step_confirm_s
+                    ov.information.append(Info(I_CONFIRM_IN, "INFO", str(math.ceil(left))))
+                elif act.actionId == a.job.action.actionId:
                     st, result = a.job_status, a.result
                 elif act.actionId in a.finished_action_ids:
                     st, result = "FINISHED", a.step_results.get(act.actionId)

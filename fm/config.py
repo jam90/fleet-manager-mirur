@@ -14,7 +14,10 @@ core no interpreta las definiciones; solo copia la de cada action habilitada
 en `raw["actions"]`, así que el driver recibe el mismo dict de siempre.
 La excepción es `expected_s` (decisión 123): tiempo normal de ejecución de
 la action, genérico para cualquier marca; el core lo usa para avisar cuando
-una order tarda más (`OrderTracker.watch_duration`).
+una order tarda más (`OrderTracker.watch_duration`). Y `confirm`
+(decisión 223): al terminar su mission, la action espera a que una persona
+la dé por buena (instantAction `confirmAction`) o a que pase `timeout_s`,
+con el robot ocupado (`ActiveOrder.awaiting_confirm`).
 
 `idle_return` (decisión 136): qué action lanza el FM por su cuenta cuando un
 robot lleva un rato parado (ir a la zona de espera). Se define para la flota
@@ -89,6 +92,7 @@ class RobotConfig:
     battery_min: float = 25.0                     # % mínimo para aceptar orders
     action_types: frozenset[str] = frozenset()    # actions habilitadas (lista `robots.<serial>.actions`)
     expected_s: dict[str, float] = field(default_factory=dict)   # actionType → s normales en ejecución
+    confirm_s: dict[str, float] = field(default_factory=dict)    # actionType → s que espera una confirmación (223)
     raw: dict = field(default_factory=dict)       # con `actions` ya expandido: actionType → definición
     idle_return: IdleReturnConfig = field(default_factory=IdleReturnConfig)   # la que vale para ESTE robot
     tool_changer: frozenset[str] = frozenset()    # herramientas de su cambiador (vacío = no tiene)
@@ -211,6 +215,7 @@ def load_config(yaml_path: str | Path = "config/fleet.yaml",
             battery_min=float(r.get("battery_min", 25)),
             action_types=frozenset(enabled),
             expected_s={a: float(catalog[a]["expected_s"]) for a in enabled if "expected_s" in catalog[a]},
+            confirm_s={a: float(catalog[a]["confirm"]["timeout_s"]) for a in enabled if "confirm" in catalog[a]},
             # Copia profunda: cada driver recibe su propia definición y no
             # puede alterar la de otro robot ni el catálogo.
             raw={**r, "actions": {a: copy.deepcopy(catalog[a]) for a in enabled},
@@ -392,8 +397,8 @@ def _check_fixed_tool(serial: str, tool, tools: dict[str, dict]) -> None:
 def _parse_catalog(raw, tools: dict[str, dict] | None = None) -> dict[str, dict]:
     """Bloque `actions:` de la raíz → `{actionType: definición}`. Solo se
     comprueba la forma; el contenido (`mission`, `position_inputs`…) es de
-    cada marca y lo valida su driver. Salvo `expected_s` y `tool_input`, que
-    son del core."""
+    cada marca y lo valida su driver. Salvo `expected_s`, `confirm`,
+    `tool_input` y `tools`, que son del core."""
     if raw is None:
         return {}
     if not isinstance(raw, dict):
@@ -407,6 +412,16 @@ def _parse_catalog(raw, tools: dict[str, dict] | None = None) -> dict[str, dict]
             v = spec["expected_s"]
             if isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0:
                 raise ConfigError(f"actions.{name}.expected_s: debe ser un número de segundos > 0 (hay {v!r})")
+        if "confirm" in spec:
+            # Espera a una persona al terminar (decisión 223). Siempre con plazo:
+            # si nadie confirma (o se cae quien tenía que hacerlo), el robot no
+            # se queda retenido.
+            v = spec["confirm"]
+            t = v.get("timeout_s") if isinstance(v, dict) else None
+            if not isinstance(v, dict) or set(v) != {"timeout_s"} or isinstance(t, bool) \
+                    or not isinstance(t, (int, float)) or not t > 0:
+                raise ConfigError(f"actions.{name}.confirm: debe ser {{timeout_s: N}}, con N segundos > 0 "
+                                  f"(hay {v!r})")
         if "tool_input" in spec:
             v = spec["tool_input"]
             if not isinstance(v, str) or not v.strip():

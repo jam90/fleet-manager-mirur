@@ -13,6 +13,7 @@ Soportadas (slugs literales de la norma, §6.10):
 | `stopMaintenance`  | propia: sale del mantenimiento                        |
 | `retryIdleReturn`  | propia: la espera está libre, ir ya (decisión 171)    |
 | `clearErrors`      | propia: reset del robot y reanudar (decisión 173)     |
+| `confirmAction`    | propia: da por buena la action que espera confirmación (decisión 223) |
 
 El resultado de cada una va a `state.instantActionStates[]` (FINISHED /
 FAILED) y, si falla, a `state.errors[]` con `errorReferences: actionId`.
@@ -23,6 +24,11 @@ Se conservan hasta el siguiente mensaje `instantActions` (decisión 39).
 pueda poner un robot en mantenimiento, no solo la web (regla de la decisión
 145). Las dos son idempotentes: pedir lo que ya está es FINISHED sin
 cambiar nada (un doble clic no debe dar un error).
+
+`confirmAction` (decisión 223) lleva, opcional, el parámetro `actionId` de
+la action que se confirma: así un «Listo» que llega tarde no confirma la
+espera siguiente. Confirmar otra vez una que ya terminó es FINISHED sin
+cambiar nada (doble clic); sin `actionId`, confirma la que espere.
 """
 from __future__ import annotations
 
@@ -109,8 +115,27 @@ def _apply_one(robot: Robot, a: Action, publish_state: Callable[[Robot], None],
         robot.idle.retry()
     elif a.actionType == "clearErrors":
         _require(d, "clear_errors")()
+    elif a.actionType == "confirmAction":
+        _confirm(robot, a)
     else:
         raise InstantFailed(E_INVALID_INSTANT_ACTION, f"actionType '{a.actionType}' no soportado")
+
+
+def _confirm(robot: Robot, a: Action) -> None:
+    active = robot.orders.active
+    wanted = a.params().get("actionId")
+    if wanted is not None and not isinstance(wanted, str):
+        raise InstantFailed(E_INVALID_INSTANT_ACTION, "el parámetro 'actionId' debe ser un texto")
+    if active is not None and active.awaiting_confirm and wanted in (None, active.job.action.actionId):
+        robot.orders.confirm(f"confirmada ({a.actionId})")
+        return
+    if wanted is not None and active is not None and (
+            wanted in active.finished_action_ids
+            or (wanted == active.job.action.actionId and active.confirmed)):
+        return                     # ya confirmada (o se dio por hecha): un doble clic no es un error
+    if wanted is not None:
+        raise InstantFailed(E_INVALID_INSTANT_ACTION, f"la action '{wanted}' no espera confirmación")
+    raise InstantFailed(E_INVALID_INSTANT_ACTION, "ninguna action espera confirmación")
 
 
 def _require(driver, method: str):

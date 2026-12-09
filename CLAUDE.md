@@ -89,6 +89,11 @@
   `OMRON_MQTT_PASSWORD`; las órdenes, siempre por ARCL (decisión 207).
   Tras reiniciar el FM retoma los trabajos de la cola (no las macros, sin
   id; decisión 214); el digital simula `gotoPoint` y `MacroTask` (215).
+- **Recogida de pedidos con brazo** (#46, `../docs/plan-almacen.md`,
+  decisiones 217–223): orders de varios nodos, un paso por action en el
+  mismo robot (fase 2a, decisión 218, probada con mir-1 el 2026-12-09), y
+  actions con confirmación (`confirm: {timeout_s}`, instantAction
+  `confirmAction`, botón «✔ Listo» en Operación; fase 2b, decisión 223).
 - **Vuelta a la espera** (`fm/idle.py`, decisión 136): `idle_return` en
   `fleet.yaml` (flota y por robot) y en el Configurador; tras `after_s` s
   parado, el FM lanza esa action del catálogo una vez; no ocupa al robot
@@ -461,6 +466,10 @@ Reglas (§6.1.4 del estándar, obligatorias para poder decir "cumple VDA 5050"):
   que sigue ocupado hasta el último. Se traducen todos al aceptar; si un paso
   falla o se cancela, la order termina ahí. Una sola herramienta para toda la
   order. Ver README («`order` aceptada»).
+- Una action del catálogo con `confirm: {timeout_s}` (decisión 223, #46 fase
+  2b) no termina con su mission: sigue `RUNNING` y el robot ocupado hasta
+  `confirmAction` (§5.5) o el plazo, que la da por hecha. Lo lleva el FM y
+  se guarda en la cola.
 - `actionType` no mapeado para ese robot → `noRouteError`.
 - Parámetro obligatorio ausente → `validationError`.
 
@@ -483,6 +492,7 @@ Reglas (§6.1.4 del estándar, obligatorias para poder decir "cumple VDA 5050"):
 | `cancelOrder` | `DELETE /mission_queue/<queue_id>` de la order activa + cerrar estado interno con `orderError` en `state.errors` |
 | `stateRequest` | publicar un `state` inmediatamente (fuera del tick) |
 | `factsheetRequest` | republica el `factsheet` retained (implementado 2026-09-18, `fm/vda5050/factsheet.py`) |
+| `confirmAction` (propia) | da por buena la action que espera confirmación (`actionId` opcional; decisión 223) |
 
 Publicar el resultado en `state.instantActionStates[]` (`actionStatus`
 FINISHED/FAILED). `cancelOrder` sin order activa → FAILED + log, no-op.

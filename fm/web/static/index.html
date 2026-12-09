@@ -1106,6 +1106,9 @@
           <template v-if="r.tool != null || r.toolChanger.length || r.toolWanted">
             <dt>Herramienta</dt><dd>{{ toolLabel(r) }}</dd>
           </template>
+          <template v-if="r.confirmAct">
+            <dt>Espera «Listo»</dt><dd class="warnline">{{ confirmLabel(r) }}</dd>
+          </template>
 
           <dt>Tarea</dt>
           <dd>
@@ -1127,6 +1130,7 @@
 
         <div class="robot-links"><a class="btn" :href="robotHash(r.serial)">Ver detalle →</a><a class="btn" :href="mapHash(r.serial)">Ver en el mapa</a></div>
         <div class="controls">
+          <button class="btn primary" :id="'confirm-' + r.serial" v-if="r.confirmAct" @click="instant(r.serial, 'confirmAction', { actionId: r.confirmAct })">✔ Listo</button>
           <button class="btn" :id="'pause-' + r.serial" :disabled="!r.canPause" @click="instant(r.serial, 'startPause')">⏸ Pausa</button>
           <button class="btn" :id="'resume-' + r.serial" :disabled="!r.canResume" @click="instant(r.serial, 'stopPause')">▶ Reanudar</button>
           <button class="btn danger" :id="'cancel-' + r.serial" :disabled="!r.canCancel" @click="instant(r.serial, 'cancelOrder')">✖ Cancelar tarea</button>
@@ -1998,6 +2002,9 @@
         <label class="field">Tiempo normal en ejecución, en segundos (opcional)
           <input id="act-expected" class="num-in wide" type="number" min="1" step="1" v-model.number="actForm.expected" placeholder="sin aviso"></label>
         <p class="hint">Si una tarea de este tipo pasa más tiempo en ejecución (sin contar la espera en cola ni las pausas), su robot muestra un aviso. <code>scripts/mission_durations.py</code> propone un valor a partir de la historia del robot.</p>
+        <label class="field">Esperar «Listo» al terminar, como mucho estos segundos (opcional)
+          <input id="act-confirm" class="num-in wide" type="number" min="1" step="1" v-model.number="actForm.confirm" placeholder="no espera"></label>
+        <p class="hint">Cuando acaba su misión, el robot se queda donde está, ocupado, hasta que alguien pulsa «Listo» (en Operación, o quien mande las tareas con <code>confirmAction</code>). Si nadie lo pulsa en ese tiempo, se da por hecha y sigue. Para entregas: que no se vaya antes de que descarguen.</p>
         <p class="err" v-if="actForm.error">{{ actForm.error }}</p>
         <div class="acts">
           <button class="btn primary" id="act-ok" @click="acceptActForm">Aceptar</button>
@@ -2341,7 +2348,11 @@
               se aplica en caliente, sin reiniciar.</p>
             <p>Opcional: el <b>tiempo normal en ejecución</b>. Si una tarea de este tipo lo supera, su robot muestra un
               aviso (sigue trabajando; no es un fallo). Al principio pon uno aproximado, y cuando la misión tenga
-              historia en el robot, <code>scripts/mission_durations.py</code> te propone uno.</p></li>
+              historia en el robot, <code>scripts/mission_durations.py</code> te propone uno.</p>
+            <p>Opcional: <b>esperar «Listo» al terminar</b>. Para una entrega: cuando acaba su misión, el robot se queda
+              donde está y ocupado hasta que alguien pulsa «✔ Listo» en su tarjeta de Operación (o quien manda las tareas
+              envía <code>confirmAction</code>). Pon cuántos segundos espera como mucho: pasado ese tiempo, la tarea se da
+              por hecha y el robot sigue.</p></li>
           <li><b>Probarla</b><a class="where" href="#operacion">→ Operación</a>
             <p>En «Nueva tarea» elige el tipo de tarea y sus parámetros. <b>El robot se va a mover:</b> mira antes que el
               camino esté libre. Debajo sale cada tarea enviada con su estado de ahora: en cola (con su puesto; se quita en
@@ -2964,10 +2975,10 @@ createApp({
     }
 
     // ---------------- salida: HTTP → el servidor publica en el broker
-    async function instant(serial, actionType) {
+    async function instant(serial, actionType, params = {}) {
       live[serial].feedback = actionType + '…';
       const r = await fetch(`/api/robots/${serial}/instant`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ actionType }) });
+        body: JSON.stringify({ actionType, params }) });
       if (!r.ok) live[serial].feedback = 'error ' + r.status + ': ' + (await r.json()).detail;
     }
     async function sendOrder() {
@@ -3076,6 +3087,8 @@ createApp({
       if ((s.errors || []).some(e => e.errorLevel === 'FATAL')) return { key: 'error', label: 'error' };
       if (s.paused) return { key: 'pausado', label: 'en pausa' };
       if (s.powerSupply && s.powerSupply.charging) return { key: 'cargando', label: 'cargando' };
+      // Su tarea ha terminado y espera a que alguien pulse «Listo» (decisión 223).
+      if ((s.information || []).some(i => i.infoType === 'CONFIRM_PENDING')) return { key: 'ejecutando', label: 'espera «Listo»' };
       const running = (s.actionStates || []).some(a => a.actionStatus === 'RUNNING');
       // Va a la espera (decisión 136): se mueve, pero puede recibir una order.
       if (!running && (s.information || []).some(i => i.infoType === 'IDLE_RETURN')) return { key: 'libre', label: 'a la espera' };
@@ -3096,6 +3109,8 @@ createApp({
       const maint = s && (s.information || []).find(i => i.infoType === 'MAINTENANCE' || i.infoType === 'MAINTENANCE_PENDING');
       const tool = s && (s.information || []).find(i => i.infoType === 'TOOL');
       const wanted = s && (s.information || []).find(i => i.infoType === 'TOOL_REQUESTED');
+      const confirmAct = s && (s.information || []).find(i => i.infoType === 'CONFIRM_PENDING');
+      const confirmIn = s && (s.information || []).find(i => i.infoType === 'CONFIRM_IN');
       return {
         serial: cfg.serial, manufacturer: cfg.manufacturer, battery_min: cfg.battery_min,
         name: name ? name.infoDescriptor : '',   // el de la web del robot ("Dejavu"), si el driver lo da
@@ -3120,6 +3135,10 @@ createApp({
         // Herramientas (decisión 184): la que lleva ahora (la lee su driver) y su cambiador (fleet.yaml).
         tool: tool ? tool.infoDescriptor : null, toolChanger: cfg.tool_changer || [],
         toolWanted: wanted ? wanted.infoDescriptor : '',          // la que pide su tarea en curso
+        // Action terminada que espera «Listo» (decisión 223): su actionId, su tipo y los segundos que quedan.
+        confirmAct: confirmAct ? confirmAct.infoDescriptor : '',
+        confirmType: confirmAct ? ((s.actionStates || []).find(a => a.actionId === confirmAct.infoDescriptor) || {}).actionType || '' : '',
+        confirmIn: confirmIn ? Number(confirmIn.infoDescriptor) : null,
         errors: s ? (s.errors || []).slice(-3) : [],
         canPause: reachable && !s.paused, canResume: reachable && s.paused, canCancel: reachable && alive,
       };
@@ -4084,8 +4103,8 @@ createApp({
       return out.filter(a => a.status === 'nueva' || inSite(a.needs && a.needs.site));
     });
     const actForm = reactive({ open: false, isNew: false, name: '', mission: '', missionOther: '', inputs: [],
-                               allow: [], newInput: '', error: '', extra: {}, expected: '', tools: [] });
-    const KNOWN = ['mission', 'position_inputs', 'number_inputs', 'required_inputs', 'positions_allowlist', 'expected_s', 'tool_input', 'tools'];
+                               allow: [], newInput: '', error: '', extra: {}, expected: '', confirm: '', tools: [] });
+    const KNOWN = ['mission', 'position_inputs', 'number_inputs', 'required_inputs', 'positions_allowlist', 'expected_s', 'confirm', 'tool_input', 'tools'];
     const catInputs = guid => (cfgChoices.value.missions.find(m => m.guid === guid) || { inputs: [] }).inputs;
     // Definición (claves del driver MiR) → filas del formulario, y al revés.
     function openActForm(a) {
@@ -4102,7 +4121,7 @@ createApp({
       if (!inCat) rows.forEach(r => { r.manual = true; });
       Object.assign(actForm, { open: true, isNew: !a, name: a ? a.name : '', error: '', newInput: '',
         mission: !a ? '' : inCat ? def.mission : '__otra__', missionOther: inCat ? '' : (def.mission || ''),
-        inputs: rows, allow: [...(def.positions_allowlist || [])], expected: def.expected_s ?? '', tools: [...(def.tools || [])],
+        inputs: rows, allow: [...(def.positions_allowlist || [])], expected: def.expected_s ?? '', confirm: (def.confirm || {}).timeout_s ?? '', tools: [...(def.tools || [])],
         extra: Object.fromEntries(Object.entries(def).filter(([k]) => !KNOWN.includes(k))) });
     }
     function onMissionChange() {
@@ -4134,6 +4153,7 @@ createApp({
       const bad = num.find(i => i.min !== '' && i.max !== '' && i.min > i.max);
       if (!f.error && bad) f.error = `${bad.name}: el mínimo es mayor que el máximo.`;
       if (!f.error && f.expected !== '' && !(f.expected > 0)) f.error = 'El tiempo normal debe ser un número de segundos mayor que 0.';
+      if (!f.error && f.confirm !== '' && !(f.confirm > 0)) f.error = 'La espera de «Listo» debe ser un número de segundos mayor que 0.';
       const tool = f.inputs.filter(i => i.kind === 'tool');
       if (!f.error && tool.length > 1) f.error = 'Solo un input puede ser la herramienta.';
       if (f.error) return;
@@ -4151,6 +4171,7 @@ createApp({
       if (tool.length) def.tool_input = tool[0].name;
       if (tool.length && f.tools.length) def.tools = [...f.tools];
       if (f.expected !== '') def.expected_s = f.expected;
+      if (f.confirm !== '') def.confirm = { timeout_s: f.confirm };
       const m = cfgChoices.value.missions.find(x => x.guid === mission);
       cfgEdit.draft.actions[name] = { definition: def, comments: m ? { mission: m.name } : {} };
       f.open = false;
@@ -4303,6 +4324,8 @@ createApp({
     }, { immediate: true });
     // «A la espera»: el contador, que ya va, o nada.
     const idleLabel = r => r.idleGoing ? 'yendo ahora' : r.idleIn != null ? `en ${r.idleIn} s si sigue parado` : '—';
+    // Espera «Listo» (decisión 223): qué tarea y cuándo se dará por hecha si nadie lo pulsa.
+    const confirmLabel = r => `${r.confirmType || r.confirmAct} ha terminado; se da por hecha en ${r.confirmIn ?? '?'} s si nadie pulsa «Listo»`;
     // Herramienta (decisión 184): «vgc10 · cambiador: vgc10, 2fg7». `null` = su driver no la lee.
     function toolLabel(r, changer = true) {
       const now = r.tool == null ? 'sin leer' : r.tool === 'ninguna' ? 'no lleva ninguna' : 'lleva ' + r.tool;
@@ -4829,7 +4852,7 @@ createApp({
              catalogItems, catItem, catCreated, placeOf, openItem, backToList, detailRobots, detailQuick, detailUses, detailUsedBy, detailMsg,
              detailChecking, deepCheckAll, recaptureFrom, captureFromDetail, rmState, rmScopes, rmScopeSerial, rmOpen, rmClose, rmReview, rmApply, rmTodo,
              cfgState, cell, missionLabel, enabledIn, catName, fmtVal, cfgWarnings,
-             cfgEdit, THRESHOLDS, IDLE_MODES, TOOL_MODES, toolMode, toolForm, stockText, stockTitle, toolRows, toolCell, toolUsers, addTool, deleteTool, undoTool, toolWarnings, idleLabel, maintLabel, toggleMaintenance, retryIdle, resetRobot, idleParamKeys, idleText, idleZones, zoneLabel, startEdit, cancelEdit, toggleAction, nChanges, saveConfig, reloadFile, floor, batteryMin,
+             cfgEdit, THRESHOLDS, IDLE_MODES, TOOL_MODES, toolMode, toolForm, stockText, stockTitle, toolRows, toolCell, toolUsers, addTool, deleteTool, undoTool, toolWarnings, idleLabel, confirmLabel, maintLabel, toggleMaintenance, retryIdle, resetRobot, idleParamKeys, idleText, idleZones, zoneLabel, startEdit, cancelEdit, toggleAction, nChanges, saveConfig, reloadFile, floor, batteryMin,
              changeSite, siteName, inSite, siteMaps, createdInSite, createState, canCreate, zoneHelp, CREATE_KINDS, createWhat, createKind, setCreateWhat, createdKinds, createdShown, mapForm, pickMapFile, canUploadMap, uploadMap,
              capState, capSelected, setMapMode, copyForm, copyExample, pickCopySource, proposeAffix, setCopyAt, canCopyMap, copyMap, loadCapturable, pickCapturable, canCaptureMap, captureMap, siteForm, createSite, groupForm, createGroup, CATALOG_ONLY, createRes, captureRes, deleteRes, adoptState, adoptRes, missionName,
              robotForm, openRobotForm, acceptRobotForm, restartFm,

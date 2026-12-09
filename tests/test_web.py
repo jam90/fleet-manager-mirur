@@ -36,7 +36,8 @@ def test_fleet_info_y_pagina():
     assert r["serial"] == "sim-1" and r["manufacturer"] == "SIM" and r["battery_min"] == 25
     assert [a["action_type"] for a in r["actions"]] == ["coger", "dejar"]
     assert info["instant_actions"] == ["startPause", "stopPause", "cancelOrder", "stateRequest",
-                                       "startMaintenance", "stopMaintenance", "retryIdleReturn", "clearErrors"]
+                                       "startMaintenance", "stopMaintenance", "retryIdleReturn", "clearErrors",
+                                       "confirmAction"]
 
 
 def test_post_order_e_instant_publican_en_el_bus():
@@ -55,7 +56,10 @@ def test_post_order_e_instant_publican_en_el_bus():
     assert r.status_code == 200
     t, payload = bus.published[-1]
     assert t == "vda5050/v3/SIM/sim-1/instantActions"
-    assert payload["actions"][0]["actionType"] == "startPause"
+    assert payload["actions"][0]["actionType"] == "startPause" and payload["actions"][0]["actionParameters"] == []
+    # «Listo» (decisión 223): los params van como actionParameters.
+    c.post("/api/robots/sim-1/instant", json={"actionType": "confirmAction", "params": {"actionId": "a2"}})
+    assert bus.published[-1][1]["actions"][0]["actionParameters"] == [{"key": "actionId", "value": "a2"}]
     assert c.post("/api/robots/nadie/instant", json={"actionType": "startPause"}).status_code == 404
     assert c.post("/api/robots/sim-1/instant", json={"actionType": "volar"}).status_code == 400
 

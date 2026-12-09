@@ -26,6 +26,8 @@ actions:                       # catálogo; el driver sim no necesita definició
   coger:
   dejar:
     expected_s: 5                # dura duration_s (8 s): para ver el aviso ORDER_DURATION_EXCEEDED
+  entregar:
+    confirm: { timeout_s: 60 }   # al terminar espera «✔ Listo» (Operación) o 60 s (decisión 223)
 
 robots:
   sim-1:
@@ -33,7 +35,7 @@ robots:
     battery: 90
     battery_min: 25
     pose: [1.0, 2.0, 0.0]
-    actions: [coger, dejar]
+    actions: [coger, dejar, entregar]
   sim-2:
     driver: sim
     battery: 27                  # una 'coger' (8 s × 1 %/s) lo deja bajo el suelo (20) → auto-carga
