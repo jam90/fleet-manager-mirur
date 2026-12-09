@@ -4494,6 +4494,31 @@ del bucle); se quita cuando haya programa del UR.
      site. Para acotar más, `positions_allowlist` (robot y tipo de tarea),
      que ya existía.
 
+Probado con mir-1 el mismo día (brazo simulado con `prueba_estado`):
+
+- `prueba_estado = 2`: `Done` y `FINISHED`. Los registros 130–135 guardan
+  decimales y negativos (`-0.751`, `3.7268`): la duda de la fase 0 queda
+  resuelta en el lado del MiR (falta el lado del UR).
+- `3` (error del brazo) y `1` (no termina; falla a los ~2 min 10 s): la
+  mission queda `Aborted` con el mensaje del *Throw error* y el FM marca la
+  tarea `FAILED` con ese motivo. **El MiR se queda en Error** (`MIR_10101`)
+  y el FM no le manda nada («no disponible») hasta un `clearErrors`; tras
+  él, la cola sigue sola.
+- Cancelar dentro del bucle: `Aborted - User Request` y el MiR `Ready`, sin
+  error. START queda a 1 y la mission siguiente lo baja al empezar.
+- Position de otro mapa: «Nueva tarea» no la ofrece y por script
+  `REJECTED NO_ROUTE_TO_TARGET` sin postear nada (decisión 221).
+
+222. **Un fallo del brazo deja el robot en Error hasta un reset** (el
+     *Throw error* de la mission lo hace así y se deja). Motivo: tras un
+     fallo o un tiempo agotado el brazo puede no estar en postura de viaje
+     o llevar una pieza a medio coger; que alguien lo mire antes de que el
+     robot se mueva. Se rearma con `clearErrors` (decisión 173): botón
+     «Reset y reanudar» de Operación, por MQTT o con
+     `scripts/send_instant_action.py`. Descartado que el FM rearme solo los
+     errores de sus missions. En una order de varios nodos (#46, fase 2a),
+     el pedido falla en esa parada y no sigue.
+
 ## Pendiente (a 2026-10-29)
 
 Lista única de lo abierto. **Los números (`#21`) son identificadores, no orden:** se
